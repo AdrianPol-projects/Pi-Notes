@@ -7,12 +7,14 @@ Storage (DATA_DIR, default /data):
   notebooks/<id>.json        the current version of each notebook
   history/<id>/<rev>.json    the versions before it (the last KEEP_VERSIONS of each)
   trash/<id>.json            deleted notebooks (kept, never removed by the server)
+  assets/<sha256>            pictures and PDF pages the notebooks show (named by their SHA-256)
 
 Every save says which revision it was based on. If the notebook changed on the server since then
 (another device saved it), the save is refused with 409 and the app keeps its version as a copy,
 so nothing anybody wrote is lost.
 """
 
+import hashlib
 import hmac
 import json
 import os
@@ -30,6 +32,8 @@ KEEP_VERSIONS = int(os.environ.get("KEEP_VERSIONS", "40"))
 MAX_NOTEBOOK_BYTES = 60 * 1024 * 1024
 
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
+HASH_RE = re.compile(r"^[0-9a-f]{64}$")
+MAX_ASSET_BYTES = 30 * 1024 * 1024
 
 # wrong keys: a few tries a minute per address, then a pause
 failures = {}
@@ -93,7 +97,11 @@ async def no_cache_api(request, handler):
     resp = await handler(request)
     if request.path.startswith("/api/"):
         resp.headers["Cache-Control"] = "no-store"
-    elif request.path in ("/", "/index.html", "/sw.js", "/manifest.webmanifest"):
+    elif request.path.startswith("/lib/") or request.path.startswith("/icons/"):
+        resp.headers["Cache-Control"] = "public, max-age=86400"
+    else:
+        # the app's own files: always ask whether there is a newer one (Cloudflare and browsers
+        # would otherwise keep an old app.js for hours next to a new index.html)
         resp.headers["Cache-Control"] = "no-cache"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     return resp
@@ -195,6 +203,46 @@ async def api_history_get(request):
     return web.json_response(nb)
 
 
+def asset_path(h):
+    if not HASH_RE.match(h):
+        raise web.HTTPBadRequest(text="Bad asset name")
+    return DATA_DIR / "assets" / h
+
+
+async def api_asset_get(request):
+    check_key(request)
+    path = asset_path(request.match_info["hash"])
+    if not path.exists():
+        raise web.HTTPNotFound(text="No such asset")
+    resp = web.FileResponse(path)
+    resp.content_type = "application/octet-stream"
+    resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+    return resp
+
+
+async def api_asset_head(request):
+    check_key(request)
+    path = asset_path(request.match_info["hash"])
+    return web.Response(status=200 if path.exists() else 404)
+
+
+async def api_asset_put(request):
+    check_key(request)
+    h = request.match_info["hash"]
+    path = asset_path(h)
+    data = await request.read()
+    if len(data) > MAX_ASSET_BYTES:
+        raise web.HTTPRequestEntityTooLarge(max_size=MAX_ASSET_BYTES, actual_size=len(data))
+    if hashlib.sha256(data).hexdigest() != h:
+        raise web.HTTPBadRequest(text="The data doesn't match its name")
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    return web.json_response({"ok": True})
+
+
 def prune_history(nid):
     files = []
     for p in (DATA_DIR / "history" / nid).glob("*.json"):
@@ -226,6 +274,9 @@ def make_app():
     app.router.add_delete("/api/notebooks/{id}", api_delete)
     app.router.add_get("/api/notebooks/{id}/versions", api_history)
     app.router.add_get("/api/notebooks/{id}/versions/{rev}", api_history_get)
+    app.router.add_get("/api/assets/{hash}", api_asset_get, allow_head=False)
+    app.router.add_route("HEAD", "/api/assets/{hash}", api_asset_head)
+    app.router.add_put("/api/assets/{hash}", api_asset_put)
     app.router.add_static("/", STATIC_DIR, show_index=False)
     return app
 
@@ -233,6 +284,6 @@ def make_app():
 if __name__ == "__main__":
     if not KEY:
         print("NOTES_KEY is not set: every API call will be refused")
-    for d in ("notebooks", "history", "trash"):
+    for d in ("notebooks", "history", "trash", "assets"):
         (DATA_DIR / d).mkdir(parents=True, exist_ok=True)
     web.run_app(make_app(), port=PORT, access_log=None)

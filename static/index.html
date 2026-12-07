@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=20261207b">
 </head>
 <body>
 
@@ -43,6 +43,7 @@
   </header>
   <div class="libraryTools">
     <input id="search" type="search" placeholder="Search notebooks" aria-label="Search notebooks">
+    <button id="importBtn" title="A new notebook from a PDF or pictures">Import PDF / pictures</button>
     <button id="newNotebook" class="primary">+ New notebook</button>
   </div>
   <div id="shelf" class="shelf"></div>
@@ -68,16 +69,17 @@
       <button data-tool="pencil" class="tool" title="Pencil">✏︎<span>Pencil</span></button>
       <button data-tool="hl" class="tool" title="Highlighter">▬<span>Mark</span></button>
       <button data-tool="eraser" class="tool" title="Eraser">⌫<span>Erase</span></button>
-      <button data-tool="lasso" class="tool" title="Lasso">◌<span>Lasso</span></button>
+      <button data-tool="shape" class="tool" title="Shapes">△<span>Shape</span></button>
       <button data-tool="text" class="tool" title="Text">T<span>Text</span></button>
+      <button data-tool="lasso" class="tool" title="Lasso: select, move, resize">◌<span>Lasso</span></button>
+      <button id="insertBtn" class="tool" title="Insert a picture or PDF">⊕<span>Insert</span></button>
     </div>
-    <div class="colors" id="colors" aria-label="Colours"></div>
-    <div class="widths" id="widths" aria-label="Widths"></div>
     <div class="zoom">
       <button id="zoomOut" class="icon small" aria-label="Zoom out">−</button>
       <span id="zoomLabel">100%</span>
       <button id="zoomIn" class="icon small" aria-label="Zoom in">+</button>
     </div>
+    <div class="options" id="options"></div>
   </div>
   <div id="selectionBar" class="selectionBar" hidden>
     <span>Selected</span>
@@ -89,10 +91,8 @@
   <main id="pages" class="pages"></main>
 </section>
 
-<!-- dialogs -->
-<dialog id="dialog"><form method="dialog" id="dialogForm"></form></dialog>
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="app.js"></script>
+<script src="app.js?v=20261207b"></script>
 </body>
 </html>

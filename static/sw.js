@@ -1,7 +1,7 @@
 // Pi Notes offline: the app's files come from this cache (and are refreshed in the background);
 // notes never pass through here - they live in IndexedDB, and the API always goes to the Pi.
-const CACHE = 'pinotes-v1';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+const CACHE = 'pinotes-20261207b';
+const FILES = ['./', 'index.html', 'style.css?v=20261207b', 'app.js?v=20261207b', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'lib/pdf.min.js', 'lib/pdf.worker.min.js'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
@@ -15,7 +15,7 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.includes('/api/')) return;
   e.respondWith(caches.open(CACHE).then(async (cache) => {
     const key = url.pathname.endsWith('/') ? './' : e.request;
-    const cached = await cache.match(key, { ignoreSearch: true });
+    const cached = await cache.match(key);
     const fresh = fetch(e.request).then((res) => {
       if (res.ok) cache.put(key, res.clone());
       return res;
