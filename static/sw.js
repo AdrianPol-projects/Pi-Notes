@@ -1,7 +1,7 @@
 // Pi Notes offline: the app's files come from this cache (and are refreshed in the background);
 // notes never pass through here - they live in IndexedDB, and the API always goes to the Pi.
-const CACHE = 'pinotes-20261207b';
-const FILES = ['./', 'index.html', 'style.css?v=20261207b', 'app.js?v=20261207b', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'lib/pdf.min.js', 'lib/pdf.worker.min.js'];
+const CACHE = 'pinotes-20261207c';
+const FILES = ['./', 'index.html', 'style.css?v=20261207c', 'app.js?v=20261207c', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'lib/pdf.min.js', 'lib/pdf.worker.min.js', 'fonts/fraunces-normal.woff2', 'fonts/fraunces-italic.woff2'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

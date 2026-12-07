@@ -8,6 +8,8 @@ Storage (DATA_DIR, default /data):
   history/<id>/<rev>.json    the versions before it (the last KEEP_VERSIONS of each)
   trash/<id>.json            deleted notebooks (kept, never removed by the server)
   assets/<sha256>            pictures and PDF pages the notebooks show (named by their SHA-256)
+  inbox/<id>.bin, .json      files sent from the share sheet (an iOS Shortcut), waiting for the app
+  inbox/taken/               the same once an app took them (kept a week, in case)
 
 Every save says which revision it was based on. If the notebook changed on the server since then
 (another device saved it), the save is refused with 409 and the app keeps its version as a copy,
@@ -19,6 +21,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import time
 from pathlib import Path
 
@@ -243,6 +246,87 @@ async def api_asset_put(request):
     return web.json_response({"ok": True})
 
 
+# ---- the inbox: the share sheet (an iOS Shortcut, or anything) POSTs a PDF or picture here; the
+# app takes it at its next sync and makes a notebook of it.
+
+INBOX_ID_RE = re.compile(r"^[0-9]{13}-[0-9a-f]{8}$")
+
+
+def inbox_dir():
+    return DATA_DIR / "inbox"
+
+
+async def api_inbox_post(request):
+    check_key(request)
+    name = request.query.get("name", "")
+    ctype = request.content_type or ""
+    data = None
+    if ctype.startswith("multipart/"):
+        reader = await request.multipart()
+        async for part in reader:
+            if part.filename or part.name in ("file", "File", "Shortcut Input", "input"):
+                name = name or part.filename or ""
+                ctype = part.headers.get("Content-Type", "")
+                data = await part.read(decode=False)
+                break
+    else:
+        data = await request.read()
+    if not data:
+        raise web.HTTPBadRequest(text="No file came with it")
+    if len(data) > MAX_ASSET_BYTES * 3:
+        raise web.HTTPRequestEntityTooLarge(max_size=MAX_ASSET_BYTES * 3, actual_size=len(data))
+    kind = "pdf" if data[:5] == b"%PDF-" else "image" if data[:3] == b"\xff\xd8\xff" or data[:8] == b"\x89PNG\r\n\x1a\n" or data[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1") else ""
+    if not kind and not ctype.startswith("image/"):
+        raise web.HTTPUnsupportedMediaType(text="Send a PDF or a picture")
+    kind = kind or "image"
+    iid = "%013d-%s" % (int(time.time() * 1000), secrets.token_hex(4))
+    d = inbox_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    (d / (iid + ".bin")).write_bytes(data)
+    name = re.sub(r"[\x00-\x1f/\\]", "", name)[:120] or ("Shared PDF" if kind == "pdf" else "Shared picture")
+    write_json(d / (iid + ".json"), {"id": iid, "name": name, "kind": kind, "type": ctype, "size": len(data), "time": time.time()})
+    return web.json_response({"ok": True, "id": iid, "message": "Sent to Pi Notes: it opens as a notebook at the next sync"})
+
+
+async def api_inbox_list(request):
+    check_key(request)
+    items = []
+    for p in sorted(inbox_dir().glob("*.json")):
+        meta = read_json(p)
+        if meta and (inbox_dir() / (meta["id"] + ".bin")).exists():
+            items.append(meta)
+    # taken more than a week ago: gone
+    for p in (inbox_dir() / "taken").glob("*"):
+        try:
+            if time.time() - p.stat().st_mtime > 7 * 86400:
+                p.unlink()
+        except OSError:
+            pass
+    return web.json_response({"items": items})
+
+
+async def api_inbox_take(request):
+    """Hands the file to one app: the first to ask gets it (two devices never both import it)."""
+    check_key(request)
+    iid = request.match_info["id"]
+    if not INBOX_ID_RE.match(iid):
+        raise web.HTTPBadRequest(text="Bad inbox id")
+    d = inbox_dir()
+    taken = d / "taken"
+    taken.mkdir(parents=True, exist_ok=True)
+    try:
+        os.replace(d / (iid + ".bin"), taken / (iid + ".bin"))
+    except OSError:
+        raise web.HTTPNotFound(text="Already taken")
+    try:
+        os.replace(d / (iid + ".json"), taken / (iid + ".json"))
+    except OSError:
+        pass
+    resp = web.FileResponse(taken / (iid + ".bin"))
+    resp.content_type = "application/octet-stream"
+    return resp
+
+
 def prune_history(nid):
     files = []
     for p in (DATA_DIR / "history" / nid).glob("*.json"):
@@ -277,6 +361,9 @@ def make_app():
     app.router.add_get("/api/assets/{hash}", api_asset_get, allow_head=False)
     app.router.add_route("HEAD", "/api/assets/{hash}", api_asset_head)
     app.router.add_put("/api/assets/{hash}", api_asset_put)
+    app.router.add_post("/api/inbox", api_inbox_post)
+    app.router.add_get("/api/inbox", api_inbox_list)
+    app.router.add_post("/api/inbox/{id}/take", api_inbox_take)
     app.router.add_static("/", STATIC_DIR, show_index=False)
     return app
 
@@ -284,6 +371,6 @@ def make_app():
 if __name__ == "__main__":
     if not KEY:
         print("NOTES_KEY is not set: every API call will be refused")
-    for d in ("notebooks", "history", "trash", "assets"):
+    for d in ("notebooks", "history", "trash", "assets", "inbox", "inbox/taken"):
         (DATA_DIR / d).mkdir(parents=True, exist_ok=True)
     web.run_app(make_app(), port=PORT, access_log=None)

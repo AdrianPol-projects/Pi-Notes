@@ -11,14 +11,25 @@
 const W = 1000, H = 1414;                  // page units: A4 portrait (pictures and PDF pages keep their own height)
 const KEY_STORE = 'pinotes.key';
 const PREFS_STORE = 'pinotes.prefs';
-const COVERS = ['#3d5afe', '#e53935', '#43a047', '#fb8c00', '#8e24aa', '#00897b', '#5d4037', '#37474f', '#d81b60', '#fdd835'];
+// OwlLuna's cloths (covers); notebooks from before keep theirs, matched to the nearest cloth
+const CLOTHS = { Oxblood: '#6E2A2A', Tomato: '#C9452F', Mustard: '#D6A02A', Moss: '#3D5A40', Jade: '#2F7D6B', Cobalt: '#2F4DA0',
+  Navy: '#1E2A45', Plum: '#5A2F52', Slate: '#56606B', Rose: '#C98A86', Oat: '#CDBF9F' };
+const COVERS = Object.values(CLOTHS);
+const OLD_COVERS = { '#3d5afe': '#2F4DA0', '#e53935': '#C9452F', '#43a047': '#3D5A40', '#fb8c00': '#D6A02A', '#8e24aa': '#5A2F52',
+  '#00897b': '#2F7D6B', '#5d4037': '#6E2A2A', '#37474f': '#56606B', '#d81b60': '#C98A86', '#fdd835': '#CDBF9F' };
+const clothOf = (nb) => OLD_COVERS[nb.cover] || nb.cover || CLOTHS.Cobalt;
 const INKS = ['#111111', '#1e4fd8', '#d32f2f', '#2e7d32', '#ef6c00', '#7b1fa2', '#ffffff', '#8d6e63'];
 const HIGHLIGHTS = ['#ffeb3b', '#a5f36b', '#7fdcff', '#ff9ad5', '#ffb74d'];
 const TEXT_BGS = ['', '#fff59d', '#c8e6c9', '#bbdefb', '#f8bbd0', '#ffffff'];
 const TEMPLATES = { blank: 'Blank', ruled: 'Ruled', grid: 'Grid', dotted: 'Dotted', cornell: 'Cornell' };
-const PAPERS = { white: '#ffffff', cream: '#fbf6e9', dark: '#23262e' };
+// OwlLuna's papers (Ivory is the warm white new notebooks get); cream and dark are from before
+const PAPER_NAMES = { ivory: 'Ivory', white: 'White', yellow: 'Legal Pad', kraft: 'Kraft', sage: 'Sage', blush: 'Blush', gray: 'Gray', charcoal: 'Charcoal', chalkboard: 'Chalkboard' };
+const PAPERS = { ivory: '#fdf9ec', white: '#ffffff', yellow: '#fff8c3', kraft: '#d9c4a0', sage: '#dde5d7', blush: '#f6e4e0', gray: '#eceeef',
+  charcoal: '#2a2b2f', chalkboard: '#2b3e36', cream: '#fbf6e9', dark: '#23262e' };
+const isDarkPaper = (p) => p === 'charcoal' || p === 'chalkboard' || p === 'dark';
 const WIDTHS = { pen: [2, 4, 7], marker: [1.5, 3, 5], pencil: [1.5, 3, 5], hl: [14, 22, 34], eraser: [8, 20, 44], shape: [2, 4, 8] };
 const FONTS = {
+  fraunces: { name: 'Fraunces', css: 'Fraunces, Georgia, "Times New Roman", serif' },
   sans: { name: 'Sans', css: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif' },
   serif: { name: 'Serif', css: 'Georgia, "Times New Roman", Times, serif' },
   mono: { name: 'Mono', css: 'Menlo, Consolas, "Courier New", monospace' },
@@ -37,7 +48,7 @@ const prefs = Object.assign({
   tool: 'pen', colors: { pen: INKS[0], marker: INKS[1], pencil: INKS[0], hl: HIGHLIGHTS[0], shape: INKS[0], text: INKS[0] },
   widths: { pen: 1, marker: 1, pencil: 1, hl: 1, eraser: 1, shape: 1 }, fingerDraw: null, zoom: 1,
   eraseMode: 'whole', eraseHlOnly: false, shape: 'rect', shapeFill: false,
-  text: { f: 'sans', s: 28, b: false, i: false, u: false, al: 'left', bg: '', bd: false },
+  text: { f: 'fraunces', s: 28, b: false, i: false, u: false, al: 'left', bg: '', bd: false },
 }, safeJSON(localStorage.getItem(PREFS_STORE)) || {});
 for (const k of ['shape', 'text']) if (!prefs.colors[k]) prefs.colors[k] = INKS[0];
 if (prefs.widths.shape == null) prefs.widths.shape = 1;
@@ -154,12 +165,12 @@ const ensureAssets = (page) => Promise.all(pageAssets(page).map(loadAsset));
 // ---- notebooks -------------------------------------------------------------------------------------
 
 function newPage(template, paper) {
-  return { id: uid(), template: template || 'ruled', paper: paper || 'white', strokes: [], texts: [], images: [] };
+  return { id: uid(), template: template || 'ruled', paper: paper || 'ivory', strokes: [], texts: [], images: [] };
 }
 function newNotebook(title, template, paper, cover) {
   const t = now();
   return { id: uid(), title: title || 'Notebook', created: t, updated: t, cover: cover || COVERS[0],
-    template: template || 'ruled', paper: paper || 'white', pages: [newPage(template, paper)] };
+    template: template || 'ruled', paper: paper || 'ivory', pages: [newPage(template, paper)] };
 }
 function fixPage(p) {             // notebooks from older versions
   if (!p.images) p.images = [];
@@ -259,6 +270,7 @@ async function runSync() {
         changedShelf = true;
       }
     }
+    if (await takeInbox()) changedShelf = true;
     sync.lastOk = now();
     sync.setState('ok', 'Synced ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
     if (changedShelf && !$('libraryView').hidden) renderShelf();
@@ -269,6 +281,32 @@ async function runSync() {
     sync.busy = false;
     if (sync.again) { sync.again = false; scheduleSync(500); }
   }
+}
+
+// files sent from the share sheet (the "Pi Notes" Shortcut): each becomes a notebook here. The Pi
+// hands each file to one device only, so two iPads never both import it.
+async function takeInbox() {
+  const { items } = await api('GET', 'api/inbox');
+  let made = 0;
+  for (const it of items) {
+    const res = await fetch('api/inbox/' + it.id + '/take', { method: 'POST', headers: { Authorization: 'Bearer ' + getKey() } });
+    if (!res.ok) continue;                     // another device took it
+    const buf = await res.arrayBuffer();
+    const type = it.kind === 'pdf' ? 'application/pdf' : (blobType(buf) !== 'application/octet-stream' ? blobType(buf) : (it.type || 'image/jpeg'));
+    const name = it.name || (it.kind === 'pdf' ? 'Shared PDF' : 'Shared picture');
+    const file = new File([buf], name.includes('.') ? name : name + (it.kind === 'pdf' ? '.pdf' : '.jpg'), { type });
+    const pages = await pagesFromFiles([file]);
+    if (!pages.length) continue;
+    const nb = newNotebook(name.replace(/\.[^.]+$/, ''), 'blank', 'white', CLOTHS.Slate);
+    nb.pages = pages;
+    nb.coverStyle = 'page';
+    nb.created = nb.updated = Math.round(it.time * 1000) || now();
+    await dbPut({ id: nb.id, nb, rev: 0, dirty: true, deleted: false, updated: nb.updated });
+    made++;
+    toast('“' + nb.title + '” arrived from the share sheet', 5000);
+  }
+  if (made) scheduleSync(500);
+  return made > 0;
 }
 
 // another device saved the notebook too: theirs stays, this device's becomes a copy
@@ -335,10 +373,11 @@ function el(tag, attrs, ...kids) {
 
 // a pop-up: build(body, close) fills it; resolves with what close() was given (null: dismissed).
 // Plain elements and click handlers only, so every button works the same in every browser.
-function modal(title, build) {
+function modal(title, build, kind) {
   return new Promise((resolve) => {
     const back = el('div', { class: 'modalBack' });
-    const box = el('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title });
+    const box = el('div', { class: 'modal' + (kind ? ' alert ' + kind : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title });
+    const body = el('div', { class: 'body' });
     let done = false;
     const close = (v) => {
       if (done) return; done = true;
@@ -348,8 +387,8 @@ function modal(title, build) {
     const onKey = (e) => { if (e.key === 'Escape') close(null); };
     document.addEventListener('keydown', onKey);
     back.addEventListener('click', (e) => { if (e.target === back) close(null); });
-    box.append(el('h2', {}, title));
-    build(box, close);
+    box.append(el('h2', {}, title), body);
+    build(body, close);
     back.append(box);
     document.body.append(back);
     const first = box.querySelector('input:not([type=checkbox]), button.primary');
@@ -359,9 +398,9 @@ function modal(title, build) {
 const button = (text, onclick, cls, attrs) => el('button', Object.assign({ type: 'button', class: cls || '', onclick }, attrs || {}), text);
 const row = (...kids) => el('div', { class: 'row' }, ...kids);
 const buttonsRow = (...kids) => el('div', { class: 'buttons' }, ...kids);
-function confirmBox(title, text, yes) {
+function confirmBox(title, text, yes, destroy) {
   return modal(title, (b, close) => b.append(el('p', {}, text),
-    buttonsRow(button('Cancel', () => close(false)), button(yes || 'OK', () => close(true), 'primary'))));
+    buttonsRow(button('Cancel', () => close(false)), button(yes || 'OK', () => close(true), destroy ? 'dangerCloth' : 'primary'))), destroy ? 'destroy' : 'plain');
 }
 // one choice from several: buttons that light up (no re-building while you tap)
 function choiceRow(items, value, onPick, cls) {
@@ -424,17 +463,36 @@ async function renderShelf() {
   for (const r of recs) {
     const nb = r.nb;
     nb.pages.forEach(fixPage);
-    const thumb = el('img', { alt: '' });
-    pageThumbnail(nb.pages[0], 160).then((url) => { thumb.src = url; });
-    const menu = button('⋯', (e) => { e.stopPropagation(); notebookMenu(r); }, 'more', { 'aria-label': 'Notebook options' });
-    const card = el('div', { class: 'card', role: 'button', tabindex: '0' },
-      el('div', { class: 'cover', style: { background: nb.cover || COVERS[0] } }, thumb),
-      el('div', { class: 'cardTitle' }, nb.title || 'Notebook'),
-      el('div', { class: 'cardMeta' }, el('span', {}, nb.pages.length + (nb.pages.length === 1 ? ' page' : ' pages') + (r.dirty ? ' · not synced' : '')), menu));
-    card.addEventListener('click', () => openNotebook(r.id));
-    card.addEventListener('keydown', (e) => { if (e.key === 'Enter') openNotebook(r.id); });
-    shelf.append(card);
+    shelf.append(bookCard(r));
   }
+}
+
+const monthOf = (t) => new Date(t || now()).toLocaleDateString([], { month: 'long', year: 'numeric' });
+
+// a closed notebook: cloth with a cream label, or (imported PDFs) the first page behind a cloth spine
+function bookCover(nb) {
+  const cloth = clothOf(nb);
+  if (nb.coverStyle === 'page') {
+    const img = el('img', { alt: '' });
+    pageThumbnail(nb.pages[0], 240).then((url) => { img.src = url; });
+    return el('div', { class: 'cover pageCover', style: { '--spine': cloth } }, img);
+  }
+  return el('div', { class: 'cover', style: { backgroundColor: cloth } },
+    el('div', { class: 'label' }, el('b', {}, nb.title || 'Notebook'), el('span', {}, monthOf(nb.created))));
+}
+function bookCard(r) {
+  const nb = r.nb;
+  const menu = button('⋯', (e) => { e.stopPropagation(); notebookMenu(r); }, 'more', { 'aria-label': 'Notebook options' });
+  const card = el('div', { class: 'card', role: 'button', tabindex: '0', 'aria-label': nb.title || 'Notebook' },
+    el('div', { class: 'book' }, bookCover(nb)),
+    el('div', { class: 'ledge' }),
+    el('div', { class: 'cardMeta' },
+      el('span', { class: 'meta' }, nb.pages.length + (nb.pages.length === 1 ? ' page' : ' pages'), r.dirty ? el('span', { class: 'unsynced' }, ' · not uploaded yet') : null),
+      menu));
+  if (nb.coverStyle === 'page') card.insertBefore(el('div', { class: 'cardTitle' }, nb.title), card.children[2]);
+  card.addEventListener('click', () => openNotebook(r.id));
+  card.addEventListener('keydown', (e) => { if (e.key === 'Enter') openNotebook(r.id); });
+  return card;
 }
 $('search').addEventListener('input', () => renderShelf());
 
@@ -445,16 +503,16 @@ function templatePreview(t, paper) {
 }
 
 $('newNotebook').addEventListener('click', async () => {
-  let template = 'ruled', paper = 'white', cover = COVERS[Math.floor(Math.random() * COVERS.length)];
+  let template = 'ruled', paper = 'ivory', cover = COVERS[Math.floor(Math.random() * COVERS.length)];
   const title = el('input', { value: 'Notebook ' + new Date().toLocaleDateString(), 'aria-label': 'Title' });
   let tRow;
   const makeTRow = () => choiceRow(Object.keys(TEMPLATES).map((t) => [t, el('span', { class: 'choiceIn' }, templatePreview(t, paper), TEMPLATES[t])]), template, (v) => { template = v; });
   tRow = makeTRow();
   const tWrap = el('div', {}, tRow);
-  const pRow = choiceRow(Object.keys(PAPERS).map((p) => [p, p[0].toUpperCase() + p.slice(1)]), paper, (v) => {
+  const pRow = choiceRow(Object.entries(PAPER_NAMES), paper, (v) => {
     paper = v; const n = makeTRow(); tWrap.replaceChild(n, tRow); tRow = n;
   });
-  const cRow = choiceRow(COVERS.map((c) => [c, el('i', { class: 'dot', style: { background: c } })]), cover, (v) => { cover = v; }, 'swatchBtn');
+  const cRow = choiceRow(Object.entries(CLOTHS).map(([name, c]) => [c, el('span', { class: 'cover', style: { backgroundColor: c, position: 'relative', display: 'block', width: '100%', height: '100%' }, title: name })]), cover, (v) => { cover = v; }, 'clothBtn');
   const r = await modal('New notebook', (b, close) => b.append(el('label', {}, 'Title', title),
     el('label', {}, 'Paper', tWrap), el('label', {}, 'Paper colour', pRow), el('label', {}, 'Cover', cRow),
     buttonsRow(button('Cancel', () => close(null)), button('Create', () => close('ok'), 'primary'))));
@@ -470,8 +528,9 @@ $('importBtn').addEventListener('click', async () => {
   if (!files.length) return;
   const pages = await pagesFromFiles(files);
   if (!pages.length) return;
-  const nb = newNotebook(files[0].name.replace(/\.[^.]+$/, '') || 'Imported', 'blank', 'white', COVERS[Math.floor(Math.random() * COVERS.length)]);
+  const nb = newNotebook(files[0].name.replace(/\.[^.]+$/, '') || 'Imported', 'blank', 'white', CLOTHS.Slate);
   nb.pages = pages;
+  nb.coverStyle = 'page';
   await dbPut({ id: nb.id, nb, rev: 0, dirty: true, deleted: false, updated: nb.updated });
   scheduleSync();
   openNotebook(nb.id);
@@ -480,7 +539,7 @@ $('importBtn').addEventListener('click', async () => {
 async function notebookMenu(rec) {
   const r = await modal(rec.nb.title, (b, close) => b.append(
     el('div', { class: 'list' },
-      button('Rename', () => close('rename')), button('Change cover colour', () => close('cover')), button('Duplicate', () => close('dup')),
+      button('Rename', () => close('rename')), button('Cover…', () => close('cover')), button('Duplicate', () => close('dup')),
       button('Export as PDF', () => close('pdf')), button('Export pages as pictures', () => close('png')),
       button('Delete…', () => close('delete'), 'danger')),
     buttonsRow(button('Close', () => close(null)))));
@@ -490,7 +549,13 @@ async function notebookMenu(rec) {
       rec.nb.title = t.value.trim() || rec.nb.title; await touchRecord(rec);
     }
   } else if (r === 'cover') {
-    rec.nb.cover = COVERS[(COVERS.indexOf(rec.nb.cover) + 1) % COVERS.length]; await touchRecord(rec);
+    let cloth = clothOf(rec.nb), style = rec.nb.coverStyle || 'cloth';
+    if (await modal('Cover', (b, close) => b.append(
+      el('label', {}, 'Style', choiceRow([['cloth', 'Cloth with a label'], ['page', 'The first page']], style, (v) => { style = v; })),
+      el('label', {}, 'Cloth', choiceRow(Object.entries(CLOTHS).map(([name, c]) => [c, el('span', { class: 'cover', title: name, style: { backgroundColor: c, position: 'relative', display: 'block', width: '100%', height: '100%' } })]), cloth, (v) => { cloth = v; }, 'clothBtn')),
+      buttonsRow(button('Cancel', () => close(null)), button('Save', () => close('ok'), 'primary')))) === 'ok') {
+      rec.nb.cover = cloth; rec.nb.coverStyle = style; await touchRecord(rec);
+    }
   } else if (r === 'dup') {
     const copy = JSON.parse(JSON.stringify(rec.nb));
     copy.id = uid(); copy.title += ' (copy)'; copy.created = copy.updated = now(); delete copy.rev;
@@ -501,7 +566,7 @@ async function notebookMenu(rec) {
   } else if (r === 'png') {
     await exportPictures(rec.nb, rec.nb.pages);
   } else if (r === 'delete') {
-    if (await confirmBox('Delete “' + rec.nb.title + '”?', 'It goes from every device. The Pi keeps a copy in its trash.', 'Delete')) {
+    if (await confirmBox('Delete “' + rec.nb.title + '”?', 'It goes from every device. The Pi keeps a copy in its trash.', 'Delete', true)) {
       rec.deleted = true; rec.dirty = true; rec.updated = now(); await dbPut(rec); scheduleSync(200);
     }
   }
@@ -512,6 +577,30 @@ async function touchRecord(rec) {
 }
 
 $('syncNow').addEventListener('click', () => runSync());
+$('shareHelp').addEventListener('click', () => shareHelp());
+
+// sending files here from other apps (Google Classroom, Mail, Safari, Files...): iPadOS doesn't let
+// web apps into the share sheet, but a Shortcut can be there, and it sends the file to the Pi
+async function shareHelp() {
+  const url = location.origin + location.pathname.replace(/[^/]*$/, '') + 'api/inbox';
+  const key = getKey();
+  const copy = (text, what) => {
+    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast(what + ' copied'), () => toast(text, 8000));
+  };
+  await modal('Send from other apps', (b, close) => b.append(
+    el('p', {}, 'iPadOS doesn’t let web apps into the share sheet, so a small Shortcut does it: it sends the file to your Pi, and it opens here as a notebook at the next sync. Set it up once:'),
+    el('ol', { class: 'steps' },
+      el('li', {}, 'Open the ', el('b', {}, 'Shortcuts'), ' app and tap ', el('b', {}, '+'), '. Name the shortcut ', el('b', {}, 'Pi Notes'), '.'),
+      el('li', {}, 'Tap ', el('b', {}, 'ⓘ'), ' (Details) and turn on ', el('b', {}, 'Show in Share Sheet'), '. Under “Receive”, keep ', el('b', {}, 'PDFs'), ', ', el('b', {}, 'Images'), ' and ', el('b', {}, 'Files'), '.'),
+      el('li', {}, 'Add the action ', el('b', {}, 'Get Contents of URL'), '. URL: ', el('code', {}, url), ' ', button('Copy', () => copy(url, 'The address'), 'small')),
+      el('li', {}, 'Tap ', el('b', {}, 'Show More'), ': Method ', el('b', {}, 'POST'), '. Add a header: Key ', el('code', {}, 'Authorization'), ', Text ', el('code', {}, 'Bearer ' + (key ? '•••• your key' : '(your key)')), ' ',
+        key ? button('Copy “Bearer key”', () => copy('Bearer ' + key, 'The header'), 'small') : null),
+      el('li', {}, 'Request Body: ', el('b', {}, 'File'), ', and as the file pick the variable ', el('b', {}, 'Shortcut Input'), '.'),
+      el('li', {}, 'Optional, for the file’s name as the notebook’s title: at the end of the URL type ', el('code', {}, '?name='), ' and insert the variable ', el('b', {}, 'Shortcut Input'), ', set to show its ', el('b', {}, 'Name'), '.')),
+    el('p', {}, el('b', {}, 'Then: '), 'in Google Classroom open the PDF, tap Share (or ⋯ › Open in / Send a copy) and choose ', el('b', {}, 'Pi Notes'), '. The same works from Mail, Safari, Files and Photos.'),
+    el('p', { class: 'small' }, 'Without the Shortcut: Share › Save to Files, then here: Import PDF or pictures.'),
+    buttonsRow(button('Done', () => close('ok'), 'primary'))));
+}
 $('settingsBtn').addEventListener('click', () => settings());
 
 async function settings() {
@@ -535,7 +624,7 @@ async function settings() {
 
 function drawBackground(ctx, template, paper, scale, pageH) {
   const w = W * scale, h = (pageH || H) * scale;
-  const dark = paper === 'dark';
+  const dark = isDarkPaper(paper);
   ctx.fillStyle = PAPERS[paper] || '#fff';
   ctx.fillRect(0, 0, w, h);
   const line = dark ? 'rgba(255,255,255,0.16)' : 'rgba(60,90,160,0.22)';
@@ -675,7 +764,7 @@ function drawText(ctx, t, scale, dark) {
 }
 
 function renderPage(ctx, page, scale, skip, onAsset) {
-  const dark = page.paper === 'dark';
+  const dark = isDarkPaper(page.paper);
   const pageH = ph(page);
   drawBackground(ctx, page.template, page.paper, scale, pageH);
   if (page.bg) {
@@ -927,6 +1016,14 @@ function buildToolbar() {
       if (prefs.tool !== 'lasso') clearSelection();
       buildToolbar();
     };
+  }
+  for (const b of document.querySelectorAll('.tool[data-tool]')) {
+    const t = b.dataset.tool;
+    let blot = b.querySelector('.blot');
+    if (!blot) { blot = el('i', { class: 'blot' }); b.append(blot); }
+    const ink = prefs.colors[t] && t !== 'text' ? prefs.colors[t] : '';
+    blot.style.background = ink || 'transparent';
+    blot.style.visibility = ink ? 'visible' : 'hidden';   // keeps every tool's name on one line
   }
   const tool = prefs.tool;
   const o = $('options');
@@ -1228,7 +1325,7 @@ function move(a, e) {
     a.pts.push(x, y); drawLasso(a); return;
   }
   if (a.tool === 'eraser') { eraseAt(a, x, y); return; }
-  if (a.tool === 'shape') { a.end = [x, y]; const s = makeShape(a); clearLive(a.pv); if (s) drawStroke(liveCtx(a.pv), s, a.pv.scale, a.pv.page.paper === 'dark'); return; }
+  if (a.tool === 'shape') { a.end = [x, y]; const s = makeShape(a); clearLive(a.pv); if (s) drawStroke(liveCtx(a.pv), s, a.pv.scale, isDarkPaper(a.pv.page.paper)); return; }
   if (Math.hypot(x - a.last[0], y - a.last[1]) < 0.6) return;
   addPoint(a, x, y, pressure(e));
 }
@@ -1241,8 +1338,8 @@ function addPoint(a, x, y, pr) {
   a.last = [x, y];
   const ctx = liveCtx(a.pv);
   const k = s.p.length / 3;
-  if (s.t === 'hl') { clearLive(a.pv); drawStroke(ctx, s, a.pv.scale, a.pv.page.paper === 'dark'); }
-  else drawStroke(ctx, { t: s.t, c: s.c, w: s.w, p: s.p.slice(Math.max(0, (k - 3) * 3)) }, a.pv.scale, a.pv.page.paper === 'dark');
+  if (s.t === 'hl') { clearLive(a.pv); drawStroke(ctx, s, a.pv.scale, isDarkPaper(a.pv.page.paper)); }
+  else drawStroke(ctx, { t: s.t, c: s.c, w: s.w, p: s.p.slice(Math.max(0, (k - 3) * 3)) }, a.pv.scale, isDarkPaper(a.pv.page.paper));
 }
 
 function end(a, cancelled) {
@@ -1263,7 +1360,7 @@ function end(a, cancelled) {
   if (!stroke || (cancelled && stroke.p.length < 9)) return;
   pushUndo({ kind: 'page', idx: pageIdx(pv.page) });
   pv.page.strokes.push(stroke);
-  if (stroke.t === 'hl') paintPage(pv); else drawStroke(pv.base.getContext('2d'), stroke, pv.scale, pv.page.paper === 'dark');
+  if (stroke.t === 'hl') paintPage(pv); else drawStroke(pv.base.getContext('2d'), stroke, pv.scale, isDarkPaper(pv.page.paper));
   changed();
 }
 
@@ -1436,7 +1533,7 @@ function clearSelection() {
 }
 // the selection while dragged or resized (drawn on the live layer, the page without it below)
 function drawTransformed(a, dx, dy, k) {
-  const pv = a.pv, ctx = liveCtx(pv), sc = pv.scale, dark = pv.page.paper === 'dark';
+  const pv = a.pv, ctx = liveCtx(pv), sc = pv.scale, dark = isDarkPaper(pv.page.paper);
   if (!a.lifted) { a.lifted = true; paintPage(pv, new Set([...selection.strokes, ...selection.texts, ...selection.images])); }
   clearLive(pv);
   const b = selection.box;
@@ -1562,7 +1659,7 @@ function placeEditing() {
   const k = pv.div.clientWidth / W;
   Object.assign(box.style, { left: (t.x - TEXT_PAD) * k + 'px', top: (t.y - TEXT_PAD) * k + 'px', width: (t.w + 2 * TEXT_PAD) * k + 'px' });
   Object.assign(ta.style, {
-    font: textFont(t, k), lineHeight: (t.s * 1.3 * k) + 'px', padding: (TEXT_PAD * k) + 'px', color: inkColor(t.c, pv.page.paper === 'dark' && !t.bg),
+    font: textFont(t, k), lineHeight: (t.s * 1.3 * k) + 'px', padding: (TEXT_PAD * k) + 'px', color: inkColor(t.c, isDarkPaper(pv.page.paper) && !t.bg),
     textAlign: t.al || 'left', textDecoration: t.u ? 'underline' : 'none', background: t.bg || 'rgba(255,255,255,0.35)',
     border: t.bd ? Math.max(1, 1.5 * k) + 'px solid ' + inkColor(t.c, false) : '',
   });
@@ -1695,6 +1792,21 @@ $('pagesBtn').addEventListener('click', async () => {
   }
 });
 
+$('exportBtn').addEventListener('click', async () => {
+  commitText();
+  const here = visibleIndex();
+  const r = await modal('Export', (b, close) => b.append(
+    el('div', { class: 'list' },
+      button('The notebook as a PDF (' + current.pages.length + (current.pages.length === 1 ? ' page)' : ' pages)'), () => close('pdf')),
+      button('Page ' + (here + 1) + ' as a PDF', () => close('pdf1')),
+      button('Pages as pictures (PNG)', () => close('png'))),
+    el('p', { class: 'small' }, 'On the iPad this opens the share sheet: Save to Files, AirDrop, Mail, Google Classroom…'),
+    buttonsRow(button('Cancel', () => close(null)))));
+  if (r === 'pdf') { await flushSave(); exportPdf(current, current.pages); }
+  else if (r === 'pdf1') exportPdf(current, [current.pages[here]]);
+  else if (r === 'png') { await flushSave(); exportPictures(current, current.pages); }
+});
+
 $('moreBtn').addEventListener('click', async () => {
   commitText();
   const here = visibleIndex();
@@ -1716,7 +1828,7 @@ $('moreBtn').addEventListener('click', async () => {
     let template = page.template, paper = page.paper;
     if (await modal('Paper of page ' + (here + 1), (b, close) => b.append(
       el('label', {}, 'Lines', choiceRow(Object.entries(TEMPLATES), template, (v) => { template = v; })),
-      el('label', {}, 'Colour', choiceRow(Object.keys(PAPERS).map((k) => [k, k[0].toUpperCase() + k.slice(1)]), paper, (v) => { paper = v; })),
+      el('label', {}, 'Colour', choiceRow(Object.entries(PAPER_NAMES), paper, (v) => { paper = v; })),
       buttonsRow(button('Cancel', () => close(null)), button('Apply', () => close('ok'), 'primary')))) === 'ok') {
       pushUndo({ kind: 'pages' });
       current.pages[here] = Object.assign({}, page, { template, paper });
@@ -1748,6 +1860,12 @@ async function versions() {
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+if (document.fonts) {
+  document.fonts.load('400 20px Fraunces').then(() => document.fonts.load('700 20px Fraunces')).then(() => {
+    for (const pv of pageViews) repaint(pv);
+  }).catch(() => {});
 }
 
 (async function start() {
