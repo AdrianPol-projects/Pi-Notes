@@ -1,0 +1,25 @@
+# Pi Notes (notes.pi-mole.com): handwritten notebooks, synced between your devices.
+# The secret key is in notes.env (NOTES_KEY=...). Notes are in the volume notes-data:
+#   /data/notebooks (now), /data/history (earlier versions), /data/trash (deleted).
+services:
+  pi-notes:
+    build: .
+    image: pi-notes
+    container_name: pi-notes
+    restart: unless-stopped
+    env_file: ./notes.env
+    ports:
+      - "127.0.0.1:8094:8080"
+    volumes:
+      - notes-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "3"}
+volumes:
+  notes-data:

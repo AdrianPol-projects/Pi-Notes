@@ -1,0 +1,15 @@
+{
+  "name": "Pi Notes",
+  "short_name": "Pi Notes",
+  "description": "Handwritten notes, kept on your Raspberry Pi",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#1d2340",
+  "theme_color": "#1d2340",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

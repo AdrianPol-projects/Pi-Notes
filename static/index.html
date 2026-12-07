@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pi Notes</title>
+<meta name="description" content="Handwritten notes on your own Raspberry Pi">
+<meta name="theme-color" content="#1d2340">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Pi Notes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- the key, once per device -->
+<section id="keyView" class="view" hidden>
+  <div class="keyBox">
+    <img src="icons/icon-192.png" alt="" class="keyLogo">
+    <h1>Pi Notes</h1>
+    <p>Enter your secret key. It stays on this device; your notes are only shared with your Pi.</p>
+    <form id="keyForm">
+      <input id="keyInput" type="password" autocomplete="current-password" placeholder="Secret key" required>
+      <button type="submit" class="primary">Unlock</button>
+    </form>
+    <p id="keyError" class="error" role="alert"></p>
+    <p class="small">No connection? <button id="keyOffline" class="link" type="button">Use the notes already on this device</button></p>
+  </div>
+</section>
+
+<!-- the library -->
+<section id="libraryView" class="view" hidden>
+  <header class="bar">
+    <h1 class="barTitle">Notebooks</h1>
+    <span class="grow"></span>
+    <span id="syncStatus" class="sync" role="status"></span>
+    <button id="syncNow" class="icon" title="Sync now" aria-label="Sync now">⟳</button>
+    <button id="settingsBtn" class="icon" title="Settings" aria-label="Settings">⚙︎</button>
+  </header>
+  <div class="libraryTools">
+    <input id="search" type="search" placeholder="Search notebooks" aria-label="Search notebooks">
+    <button id="newNotebook" class="primary">+ New notebook</button>
+  </div>
+  <div id="shelf" class="shelf"></div>
+  <p id="emptyShelf" class="empty" hidden>No notebooks yet. Make one with <b>+ New notebook</b>.</p>
+</section>
+
+<!-- a notebook -->
+<section id="editorView" class="view" hidden>
+  <header class="bar editorBar">
+    <button id="backBtn" class="icon" title="Notebooks" aria-label="Back to notebooks">‹</button>
+    <input id="nbTitle" class="titleInput" aria-label="Notebook title">
+    <span class="grow"></span>
+    <span id="syncStatus2" class="sync" role="status"></span>
+    <button id="undoBtn" class="icon" title="Undo" aria-label="Undo">↶</button>
+    <button id="redoBtn" class="icon" title="Redo" aria-label="Redo">↷</button>
+    <button id="pagesBtn" class="icon" title="Pages" aria-label="Pages">▤</button>
+    <button id="moreBtn" class="icon" title="More" aria-label="More">⋯</button>
+  </header>
+  <div class="toolbar" id="toolbar">
+    <div class="tools" role="radiogroup" aria-label="Tools">
+      <button data-tool="pen" class="tool" title="Pen (pressure)">✒︎<span>Pen</span></button>
+      <button data-tool="marker" class="tool" title="Fineliner">✎<span>Fine</span></button>
+      <button data-tool="pencil" class="tool" title="Pencil">✏︎<span>Pencil</span></button>
+      <button data-tool="hl" class="tool" title="Highlighter">▬<span>Mark</span></button>
+      <button data-tool="eraser" class="tool" title="Eraser">⌫<span>Erase</span></button>
+      <button data-tool="lasso" class="tool" title="Lasso">◌<span>Lasso</span></button>
+      <button data-tool="text" class="tool" title="Text">T<span>Text</span></button>
+    </div>
+    <div class="colors" id="colors" aria-label="Colours"></div>
+    <div class="widths" id="widths" aria-label="Widths"></div>
+    <div class="zoom">
+      <button id="zoomOut" class="icon small" aria-label="Zoom out">−</button>
+      <span id="zoomLabel">100%</span>
+      <button id="zoomIn" class="icon small" aria-label="Zoom in">+</button>
+    </div>
+  </div>
+  <div id="selectionBar" class="selectionBar" hidden>
+    <span>Selected</span>
+    <button id="selColor">Colour</button>
+    <button id="selCopy">Duplicate</button>
+    <button id="selDelete" class="danger">Delete</button>
+    <button id="selDone">Done</button>
+  </div>
+  <main id="pages" class="pages"></main>
+</section>
+
+<!-- dialogs -->
+<dialog id="dialog"><form method="dialog" id="dialogForm"></form></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>
