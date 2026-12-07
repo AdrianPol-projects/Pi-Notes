@@ -340,3 +340,12 @@ input[type=color] { padding: 2px; width: 40px; height: 32px; }
   .editorBar .titleInput { width: 20vw; flex: none; }
   .floatMenu.side { width: min(258px, calc(100vw - 72px)); }
 }
+
+/* presentations in the library */
+.slideBook { aspect-ratio: 16 / 9; border-radius: 10px; display: grid; place-items: center; }
+.slideBook img { object-position: center; }
+.slideBook.gone { opacity: .55; filter: grayscale(.6); }
+.slideBookEmpty { color: var(--dim); font-size: 28px; }
+.presMode .shelf { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.sharedMark { color: var(--accent, #2747b8); }
+.presFoot { padding: 0 22px 40px; }

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#efe9dd">
+<title>Slides</title>
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="/lib/quill.core.css?v=20261207i">
+<link rel="stylesheet" href="/slides.css?v=20261207i">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <button id="backBtn" class="icon" title="Pi Notes" aria-label="Back to Pi Notes" hidden>‹</button>
+    <span class="logo" aria-hidden="true"></span>
+    <input id="titleInput" class="titleInput" aria-label="Presentation title" maxlength="200" spellcheck="false">
+    <nav id="menubar" class="menubar" aria-label="Menus"></nav>
+    <span class="grow"></span>
+    <span id="sync" class="sync connecting" role="status">Connecting…</span>
+    <div id="people" class="people" aria-label="Who is here"></div>
+    <button id="shareBtn" class="share" hidden>Share</button>
+    <button id="presentBtn" class="primary present" title="Present (F5)">▶︎ Present</button>
+  </header>
+  <div id="toolbar" class="toolbar" role="toolbar" aria-label="Tools"></div>
+  <main class="main">
+    <aside id="slideList" class="slideList" aria-label="Slides" tabindex="0"></aside>
+    <section class="center">
+      <div id="stage" class="stage">
+        <div id="board" class="board">
+          <canvas id="slideCanvas"></canvas>
+          <div id="overlay" class="overlay" data-tool="select"></div>
+        </div>
+      </div>
+      <div id="notesWrap" class="notesWrap">
+        <div id="notesGrip" class="notesGrip" title="Drag to resize the notes" aria-hidden="true"></div>
+        <div id="notesEditor" class="notesEditor"></div>
+      </div>
+    </section>
+    <aside id="panel" class="panel" aria-label="Format"></aside>
+  </main>
+  <footer class="statusbar">
+    <span id="slideCount"></span>
+    <span id="viewOnly" class="badge" hidden>View only</span>
+    <span class="grow"></span>
+    <button id="notesToggle" class="flat">Notes</button>
+    <button id="zoomOut" class="icon small" aria-label="Zoom out">−</button>
+    <button id="zoomLabel" class="flat zoomLabel" title="Fit the slide">100%</button>
+    <button id="zoomIn" class="icon small" aria-label="Zoom in">+</button>
+  </footer>
+</div>
+<div id="show" class="show" hidden></div>
+<div id="toast" class="toast" role="status" hidden></div>
+<div id="fatal" class="fatal" hidden></div>
+<input id="filePick" type="file" hidden>
+<script src="/lib/slides-lib.min.js?v=20261207i"></script>
+<script src="/slides-render.js?v=20261207i"></script>
+<script src="/slides-io.js?v=20261207i"></script>
+<script src="/slides-show.js?v=20261207i"></script>
+<script src="/slides-ui.js?v=20261207i"></script>
+<script src="/slides.js?v=20261207i"></script>
+</body>
+</html>

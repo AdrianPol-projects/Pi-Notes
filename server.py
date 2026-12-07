@@ -10,6 +10,7 @@ Storage (DATA_DIR, default /data):
   assets/<sha256>            pictures and PDF pages the notebooks show (named by their SHA-256)
   inbox/<id>.bin, .json      files sent from the share sheet (an iOS Shortcut), waiting for the app
   inbox/taken/               the same once an app took them (kept a week, in case)
+  pres/, pres-trash/         presentations (slides.py: edited live by several people, shared by links)
 
 Every save says which revision it was based on. If the notebook changed on the server since then
 (another device saved it), the save is refused with 409 and the app keeps its version as a copy,
@@ -28,6 +29,8 @@ import time
 from pathlib import Path
 
 from aiohttp import web
+
+import slides
 
 KEY = os.environ.get("NOTES_KEY", "")
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
@@ -100,6 +103,8 @@ def valid_id(nid):
 @web.middleware
 async def no_cache_api(request, handler):
     resp = await handler(request)
+    if resp.prepared:                      # a WebSocket, already answered
+        return resp
     if request.path.startswith("/api/"):
         resp.headers["Cache-Control"] = "no-store"
     elif request.path.startswith("/lib/") or request.path.startswith("/icons/"):
@@ -413,6 +418,7 @@ def make_app():
     app.router.add_post("/api/inbox", api_inbox_post)
     app.router.add_get("/api/inbox", api_inbox_list)
     app.router.add_post("/api/inbox/{id}/take", api_inbox_take)
+    slides.setup(app, data_dir_path=DATA_DIR, key=KEY, failures=failures, client_ip=client_ip, static_dir=STATIC_DIR)
     app.router.add_static("/", STATIC_DIR, show_index=False)
     return app
 

@@ -2,3 +2,4 @@ notes.env
 __pycache__/
 ink/target/
 ink/pkg/
+yjs-build/node_modules/

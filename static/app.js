@@ -58,7 +58,7 @@ const SHAPES = { line: '╱ Line', arrow: '→ Arrow', rect: '▭ Box', ellipse:
 
 // ---- Rnote's stroke engine (rnote-compose, GPL-3.0-or-later, by The Rnote Authors), built for the
 // browser as WebAssembly (ink/, see ../ink): the pens build and draw strokes the way Rnote does.
-const INK_VERSION = '20261207h';
+const INK_VERSION = '20261207i';
 let ink = null;
 const inkReady = import('./ink/pinotes_ink.js?v=' + INK_VERSION).then(async (m) => {
   await m.default({ module_or_path: 'ink/pinotes_ink_bg.wasm?v=' + INK_VERSION });
@@ -694,8 +694,16 @@ async function renderShelf() {
   const ticket = ++shelfRender;
   const all = (await dbAll()).filter((r) => !r.deleted);
   if (ticket !== shelfRender) return;          // a newer redraw is on its way
-  if (prefs.folder && prefs.folder !== 'none' && !folderById(prefs.folder)) prefs.folder = '';
+  if (prefs.folder && prefs.folder !== 'none' && prefs.folder !== 'pres' && prefs.folder !== 'star' && !prefs.folder.startsWith('tag:') && !folderById(prefs.folder)) prefs.folder = '';
   renderFolders(all);
+  const isPres = prefs.folder === 'pres';
+  document.body.classList.toggle('presMode', isPres);
+  $('newNotebook').textContent = isPres ? 'New presentation' : 'New notebook';
+  document.querySelector('#libraryView .barTitle').textContent = isPres ? 'Presentations' : 'Notebooks';
+  $('search').placeholder = isPres ? 'Search presentations' : 'Search notebooks';
+  $('importBtn').title = isPres ? 'A new presentation from PowerPoint, a PDF or an outline' : 'A new notebook from a PDF, pictures or a backup';
+  if (isPres) { await renderPresentations(); return; }
+  for (const old of [...document.querySelectorAll('.presFoot')]) old.remove();
   const f = prefs.folder || '';
   const inFolder = (r) => !f || (f === 'none' ? !folderById(r.nb.folder) : f === 'star' ? !!r.nb.star
     : f.startsWith('tag:') ? (r.nb.tags || []).includes(f.slice(4)) : r.nb.folder === f);
@@ -737,6 +745,8 @@ function renderFolders(all) {
     box.append(b);
   };
   row('', 'All notebooks', all.length);
+  row('pres', '▶︎ Presentations', presLib.list ? presLib.list.filter((p) => !p.deleted).length : '·');
+  if (!presLib.list && !presLib.loading) loadPresentations().then(() => { if (!$('libraryView').hidden) renderFolders(all); });
   const starred = count((r) => r.nb.star);
   if (starred) row('star', '★ Starred', starred);
   box.append(el('div', { class: 'shead' }, 'Folders'));
@@ -858,6 +868,132 @@ function bookCard(r) {
 }
 $('search').addEventListener('input', () => renderShelf());
 
+// ---- presentations: the slide decks on the Pi (they open in their own page, slides.html) ------------
+const presLib = { list: null, error: null, thumbs: new Map(), loading: null, showDeleted: false };
+const PRES_ACCEPT = '.pptx,.potx,.ppsx,.pdf,.txt,.md,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/pdf';
+async function loadPresentations(force) {
+  if (presLib.loading && !force) return presLib.loading;
+  presLib.loading = (async () => {
+    try {
+      const r = await api('GET', 'api/pres');
+      presLib.list = r.presentations || [];
+      presLib.error = null;
+    } catch (e) {
+      presLib.error = e.auth ? 'The key was refused.' : 'Presentations live on the Pi: they need a connection.';
+      if (!presLib.list) presLib.list = [];
+    }
+    presLib.loading = null;
+    return presLib.list;
+  })();
+  return presLib.loading;
+}
+const openPresentation = (id, extra) => { location.href = '/slides.html#' + id + (extra || ''); };
+// a slide picture for the card (fetched with the key, kept for the session)
+function presThumb(p, box) {
+  const key = p.id + ':' + p.updated;
+  const have = presLib.thumbs.get(key);
+  const put = (url) => box.append(el('img', { src: url, alt: '', loading: 'lazy' }));
+  if (have) { put(have); return; }
+  if (!p.thumb) return;
+  fetch('api/pres/' + p.id + '/thumb', { headers: { Authorization: 'Bearer ' + getKey() }, cache: 'no-store' })
+    .then((r) => (r.ok ? r.blob() : null)).then((b) => { if (!b) return; const u = URL.createObjectURL(b); presLib.thumbs.set(key, u); put(u); }).catch(() => {});
+}
+function presCard(p) {
+  const menu = button('⋯', (e) => { e.stopPropagation(); presMenu(p); }, 'more', { 'aria-label': 'Presentation options' });
+  const pic = el('div', { class: 'book slideBook' + (p.deleted ? ' gone' : '') });
+  presThumb(p, pic);
+  if (!p.thumb) pic.append(el('span', { class: 'slideBookEmpty' }, '▶︎'));
+  const shared = p.edit || p.view;
+  const when = p.updated ? new Date(p.updated * (p.updated < 1e12 ? 1000 : 1)).toLocaleDateString() : '';
+  const card = el('div', { class: 'card presCard', role: 'button', tabindex: '0', 'aria-label': p.title || 'Presentation' },
+    pic,
+    el('div', { class: 'cardTitle' }, p.title || 'Untitled presentation'),
+    el('div', { class: 'cardMeta' },
+      el('span', { class: 'meta' }, (p.slides || 0) + (p.slides === 1 ? ' slide' : ' slides') + (when ? ' · ' + when : ''), shared ? el('span', { class: 'sharedMark', title: p.edit ? 'Anyone with the link can edit' : 'Anyone with the link can look' }, p.edit ? ' · shared' : ' · shared to look') : null),
+      menu));
+  const go = () => { if (p.deleted) presMenu(p); else openPresentation(p.id); };
+  card.addEventListener('click', go);
+  card.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  return card;
+}
+async function renderPresentations() {
+  const shelf = $('shelf');
+  const q = $('search').value.trim().toLowerCase();
+  $('shelfTitle').textContent = presLib.showDeleted ? 'Deleted presentations' : 'Presentations';
+  if (!presLib.list) { shelf.replaceChildren(el('p', { class: 'empty' }, 'Looking on the Pi…')); await loadPresentations(); }
+  if (prefs.folder !== 'pres') return;
+  const all = presLib.list || [];
+  const sortBy = prefs.sortBy || 'updated';
+  const recs = all.filter((p) => !!p.deleted === presLib.showDeleted && (!q || (p.title || '').toLowerCase().includes(q)))
+    .sort((a, b) => (sortBy === 'title' ? (a.title || '').localeCompare(b.title || '') : sortBy === 'created' ? (b.created || 0) - (a.created || 0) : (b.updated || 0) - (a.updated || 0)));
+  shelf.replaceChildren(...recs.map(presCard));
+  const gone = all.filter((p) => p.deleted).length;
+  const e = $('emptyShelf');
+  e.hidden = recs.length > 0;
+  e.replaceChildren(presLib.error ? presLib.error : presLib.showDeleted ? 'Nothing deleted.' : q ? 'No presentation has that name.' : 'No presentations yet. Make one with ',
+    ...(presLib.error || presLib.showDeleted || q ? [] : [el('b', {}, 'New presentation'), '.']));
+  const foot = el('div', { class: 'presFoot' });
+  if (gone || presLib.showDeleted) foot.append(button(presLib.showDeleted ? '‹ Back to presentations' : 'Deleted presentations (' + gone + ')', () => { presLib.showDeleted = !presLib.showDeleted; renderShelf(); }, 'flat'));
+  shelf.after(foot);
+  for (const old of [...document.querySelectorAll('.presFoot')]) if (old !== foot) old.remove();
+}
+async function presMenu(p) {
+  const items = p.deleted
+    ? [button('Bring it back', () => close2('restore'), 'primary'), button('Delete forever…', () => close2('forever'), 'danger')]
+    : [button('Open', () => close2('open')), button('Present', () => close2('present')), button('Share link…', () => close2('share')),
+      button('Rename', () => close2('rename')), button('Make a copy', () => close2('copy')), button('Download as PowerPoint', () => close2('pptx')),
+      button('Delete…', () => close2('delete'), 'danger')];
+  let close2 = () => {};
+  const r = await modal(p.title || 'Presentation', (b, close) => { close2 = close; b.append(el('div', { class: 'list' }, ...items)); });
+  try {
+    if (r === 'open') openPresentation(p.id);
+    else if (r === 'present') openPresentation(p.id, ':present');
+    else if (r === 'share') openPresentation(p.id, ':share');
+    else if (r === 'pptx') openPresentation(p.id, ':pptx');
+    else if (r === 'rename') {
+      const input = el('input', { value: p.title || '', 'aria-label': 'Title', maxlength: '200' });
+      const ok = await modal('Rename', (b, close) => b.append(input, buttonsRow(button('Cancel', () => close(null)), button('Rename', () => close('ok'), 'primary'))));
+      if (ok === 'ok' && input.value.trim()) { await api('PATCH', 'api/pres/' + p.id, { title: input.value.trim() }); }
+    } else if (r === 'copy') {
+      await api('POST', 'api/pres', { title: (p.title || 'Presentation') + ' (copy)', copy: p.id });
+      toast('Copied');
+    } else if (r === 'delete') {
+      if (!(await confirmBox('Delete “' + (p.title || 'Presentation') + '”?', 'Its share links stop working. It stays in the deleted presentations, from where it can come back.', 'Delete', true))) return;
+      await api('DELETE', 'api/pres/' + p.id);
+    } else if (r === 'restore') {
+      await api('POST', 'api/pres/' + p.id + '/restore');
+      toast('“' + (p.title || 'Presentation') + '” is back (its share links were turned off)');
+    } else if (r === 'forever') {
+      if (!(await confirmBox('Delete forever?', '“' + (p.title || 'Presentation') + '” and its pictures go for good. This can’t be undone.', 'Delete forever', true))) return;
+      await api('DELETE', 'api/pres/' + p.id + '?forever=1');
+    } else return;
+  } catch (e) { toast('That didn’t work: ' + e.message); }
+  await loadPresentations(true);
+  renderShelf();
+}
+async function newPresentationFromLibrary(file) {
+  try {
+    const title = file ? file.name.replace(/\.[^.]+$/, '') : 'Untitled presentation';
+    const r = await api('POST', 'api/pres', { title });
+    if (file) await handoffPut(r.id, file);
+    openPresentation(r.id);
+  } catch (e) { toast(e.auth ? 'The key was refused' : 'A new presentation needs a connection to the Pi'); }
+}
+// a file picked here is handed to the presentation's page through this browser's storage
+function handoffPut(pid, file) {
+  return new Promise((resolve, reject) => {
+    const rq = indexedDB.open('pinotes-handoff', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('files');
+    rq.onerror = () => reject(rq.error);
+    rq.onsuccess = () => {
+      const tx = rq.result.transaction('files', 'readwrite');
+      tx.objectStore('files').put({ name: file.name, type: file.type, blob: file, at: Date.now() }, pid);
+      tx.oncomplete = () => { rq.result.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+  });
+}
+
 function templatePreview(t, paper) {
   const c = el('canvas', { width: 54, height: 70 });
   drawBackground(c.getContext('2d'), t, paper, 54 / W, H);
@@ -885,6 +1021,7 @@ const NOTEBOOK_PRESETS = [
   { name: 'Calligraphy', template: 'calligraphy', paper: 'ivory', size: 'a4land', cover: CLOTHS.Oxblood },
 ];
 $('newNotebook').addEventListener('click', async () => {
+  if (prefs.folder === 'pres') { newPresentationFromLibrary(); return; }
   let cfg = Object.assign({}, NOTEBOOK_PRESETS[1]);
   let folder = folderById(prefs.folder) ? prefs.folder : '';
   const title = el('input', { value: 'Notebook ' + new Date().toLocaleDateString(), 'aria-label': 'Title' });
@@ -935,6 +1072,7 @@ $('newNotebook').addEventListener('click', async () => {
 });
 
 $('importBtn').addEventListener('click', async () => {
+  if (prefs.folder === 'pres') { const f = await pickFiles(PRES_ACCEPT, false); if (f.length) newPresentationFromLibrary(f[0]); return; }
   const picked = await pickFiles('image/*,application/pdf,.pinotes,application/json,' + OFFICE_ACCEPT, true);
   if (!picked.length) return;
   const backups = picked.filter((f) => /\.pinotes$/i.test(f.name) || f.type === 'application/json');
