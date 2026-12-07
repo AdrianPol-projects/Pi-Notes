@@ -58,7 +58,7 @@ const SHAPES = { line: '╱ Line', arrow: '→ Arrow', rect: '▭ Box', ellipse:
 
 // ---- Rnote's stroke engine (rnote-compose, GPL-3.0-or-later, by The Rnote Authors), built for the
 // browser as WebAssembly (ink/, see ../ink): the pens build and draw strokes the way Rnote does.
-const INK_VERSION = '20261207g';
+const INK_VERSION = '20261207h';
 let ink = null;
 const inkReady = import('./ink/pinotes_ink.js?v=' + INK_VERSION).then(async (m) => {
   await m.default({ module_or_path: 'ink/pinotes_ink_bg.wasm?v=' + INK_VERSION });
@@ -1704,10 +1704,13 @@ const TEXT_STYLES = {
 };
 
 function chooseTool(t) {
+  // writing in a box or a table: the Text button shows or hides the text menu (the writing goes on)
+  if (t === 'text' && prefs.tool === 'text' && (editing || tableEdit)) { toggleTextMenu(); return; }
   commitText();
   cancelShaping();
   if (t !== 'lasso') clearSelection();
-  if (prefs.tool === t) panelOpen = !panelOpen; else panelOpen = true;
+  // the text menu waits for a second tap on Text (it would cover the page)
+  if (prefs.tool === t) panelOpen = !panelOpen; else panelOpen = t !== 'text';
   prefs.tool = t; savePrefs();
   buildToolbar();
 }
@@ -1733,6 +1736,8 @@ function buildToolbar() {
   for (const b of document.querySelectorAll('.tool[data-tool]')) {
     b.classList.toggle('active', b.dataset.tool === prefs.tool);
     b.onclick = () => chooseTool(b.dataset.tool);
+    // Text while writing: the box keeps the keyboard and the chosen words
+    b.onpointerdown = b.onmousedown = (e) => { if (b.dataset.tool === 'text' && (editing || tableEdit)) e.preventDefault(); };
   }
   $('lockBtn').classList.toggle('on', !!prefs.readOnly);
   $('lockBtn').textContent = prefs.readOnly ? '🔒︎' : '🔓︎';
@@ -1805,7 +1810,6 @@ function buildOptions() {
         tbtn('Σ Total row', 'total', null, { title: 'A row with the sums of the number columns' }),
         el('div', { class: 'seg' }, tbtn('Excel', 'xlsx', null, { title: 'This table as an Excel file' }), tbtn('CSV', 'csv', null, { title: 'This table as CSV' })),
         button('Delete table', A('delete'), 'danger'), button('Done', () => finishTable(), 'primary', { title: 'Tab: next cell · Return: the cell below · Shift+Return: a new line' })));
-    show = true;
   } else if (tool === 'brush') {
     const p = curPen();
     const name = el('input', { value: p.name, 'aria-label': 'Pen name', style: { width: '130px' } });
@@ -1886,7 +1890,7 @@ function buildOptions() {
       grp(check('Border', ts.bd, (v) => setT({ bd: v })),
         slider('Border width', ts.bw || 1.5, 0.5, 8, 0.5, (v) => setT({ bw: v })),
         slider('Corners', ts.rr || 0, 0, 30, 1, (v) => setT({ rr: v }))));
-    if (editing) { show = true; o.append(grp(button('Delete box', () => deleteEditing(), 'danger'), button('Done', () => commitText(), 'primary'))); }
+    if (editing) o.append(grp(button('Delete box', () => deleteEditing(), 'danger'), button('Done', () => commitText(), 'primary')));
     else o.append(el('p', { class: 'hint' }, 'Tap the page to write; tap a box to change it.'));
   } else if (tool === 'eraser') {
     o.append(grp(seg([['whole', 'Whole strokes', 'Erase every stroke you touch'], ['part', 'Split', 'Erase only where you go over']], prefs.eraseMode, (v) => { prefs.eraseMode = v; }),
@@ -1901,15 +1905,100 @@ function buildOptions() {
   } else if (tool === 'hand') {
     o.append(el('p', { class: 'hint' }, 'Hand: the Pencil and fingers scroll; pinch to zoom. Nothing gets drawn.'));
   }
-  if (o.childNodes.length) o.append(button('×', () => { panelOpen = false; buildToolbar(); }, 'icon small close', { 'aria-label': 'Close' }));
+  if (o.childNodes.length) {
+    o.append(button('×', () => { panelOpen = false; buildToolbar(); }, 'icon small close', { 'aria-label': 'Close' }));
+    o.prepend(menuGrip());
+  }
   o.hidden = !show || !o.childNodes.length;
   placeOptions();
   for (const b of o.querySelectorAll('button')) b.addEventListener('pointerdown', (e) => { if (editing || tableEdit) e.preventDefault(); });
 }
-function placeOptions() {
-  const strip = $('strip'), o = $('options'), sb = $('selectionBar');
+function toggleTextMenu() {
+  panelOpen = !panelOpen;
+  buildToolbar();
+}
+// where the floating menu is: on top (in the middle), where it was dropped, or standing up at a side
+function menuDockClasses(o, dock) {
+  o.classList.toggle('side', dock === 'left' || dock === 'right');
+  o.classList.toggle('right', dock === 'right');
+  o.classList.toggle('free', dock === 'free');
+}
+function menuTop() {
+  const strip = $('strip'), sb = $('selectionBar');
   const below = sb.hidden ? strip : sb;      // under the selection bar when there is one
-  o.style.top = (below.offsetTop + below.offsetHeight + 8) + 'px';
+  return below.offsetTop + below.offsetHeight + 8;
+}
+function sideHeight(o, top) {
+  const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  const parTop = o.offsetParent ? o.offsetParent.getBoundingClientRect().top : 0;
+  return Math.max(160, vh - parTop - top - 12) + 'px';
+}
+function menuGrip() {
+  const g = el('span', { class: 'menuGrip', role: 'button', 'aria-label': 'Move the menu', title: 'Drag to move the menu (at the left or right edge it stands up). Double-tap: back on top' }, '⠿');
+  g.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+  g.addEventListener('mousedown', (e) => e.preventDefault());
+  g.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const o = $('options');
+    const r = o.getBoundingClientRect(), par = o.offsetParent ? o.offsetParent.getBoundingClientRect() : { left: 0, top: 0 };
+    const offX = e.clientX - r.left, offY = e.clientY - r.top, top = menuTop();
+    let dock = prefs.menuDock || 'top', moved = false;
+    try { g.setPointerCapture(e.pointerId); } catch (err) { /* */ }
+    const mv = (ev) => {
+      if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 5) return;
+      moved = true;
+      const vw = window.innerWidth;
+      dock = ev.clientX < 80 ? 'left' : ev.clientX > vw - 80 ? 'right' : 'free';
+      menuDockClasses(o, dock);
+      if (dock === 'free') {
+        o.style.maxHeight = '';
+        o.style.left = Math.max(4, Math.min(vw - par.left - 60, ev.clientX - offX - par.left)) + 'px';
+        o.style.top = Math.max(top - 8, ev.clientY - offY - par.top) + 'px';
+      } else {
+        o.style.left = '';
+        o.style.top = top + 'px';
+        o.style.maxHeight = sideHeight(o, top);
+      }
+    };
+    const up = () => {
+      g.removeEventListener('pointermove', mv); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up);
+      if (!moved) {
+        // a double tap: back on top
+        const now = Date.now();
+        if (now - (menuGrip.lastTap || 0) < 400) { menuGrip.lastTap = 0; prefs.menuDock = 'top'; delete prefs.menuAt; savePrefs(); placeOptions(); }
+        else menuGrip.lastTap = now;
+        return;
+      }
+      menuGrip.lastTap = 0;
+      prefs.menuDock = dock;
+      if (dock === 'free') prefs.menuAt = { x: parseFloat(o.style.left) || 0, y: parseFloat(o.style.top) || 0 };
+      savePrefs();
+      placeOptions();
+    };
+    g.addEventListener('pointermove', mv);
+    g.addEventListener('pointerup', up);
+    g.addEventListener('pointercancel', up);
+  });
+  return g;
+}
+function placeOptions() {
+  const o = $('options');
+  const top0 = menuTop();
+  const dock = prefs.menuDock || 'top';
+  menuDockClasses(o, dock);
+  o.style.left = '';
+  o.style.maxHeight = '';
+  o.style.top = top0 + 'px';
+  if (dock === 'left' || dock === 'right') { o.style.maxHeight = sideHeight(o, top0); return; }
+  if (dock === 'free' && prefs.menuAt) {
+    const par = o.offsetParent;
+    const pw = par ? par.clientWidth : window.innerWidth, ph = par ? par.clientHeight : window.innerHeight;
+    o.style.left = Math.max(4, Math.min(pw - Math.min(o.offsetWidth || 200, pw - 8) - 4, prefs.menuAt.x)) + 'px';
+    o.style.top = Math.max(top0 - 8, Math.min(ph - 60, prefs.menuAt.y)) + 'px';
+    return;
+  }
+  const strip = $('strip'), sb = $('selectionBar');
+  const below = sb.hidden ? strip : sb;
   // writing in a box or a cell: the menu mustn't cover it (scroll the page down, or the menu goes to the bottom)
   const target = typeof tableEdit !== 'undefined' && tableEdit ? tableEdit.ta : editing ? editing.box : null;
   if (target && !o.hidden) requestAnimationFrame(() => {
@@ -2000,6 +2089,7 @@ const MENUS = {
     ['Draw with a finger too', () => { prefs.fingerDraw = !fingerMayDraw(); savePrefs(); }, '', false, '', !!fingerMayDraw()],
     ['Focus mode (the page only)', () => setFocus(true), 'F'],
     ['Show the floating menu', () => { panelOpen = !panelOpen; buildToolbar(); }, '', false, '', panelOpen],
+    ['Floating menu back on top', () => { prefs.menuDock = 'top'; delete prefs.menuAt; savePrefs(); placeOptions(); }, '', !prefs.menuDock || prefs.menuDock === 'top'],
   ],
   Help: () => [
     ['Keyboard shortcuts', () => shortcutsDialog()],
@@ -3001,11 +3091,19 @@ function startText(pv, x, y) {
   const t = hit ? JSON.parse(JSON.stringify(hit))
     : Object.assign({ id: uid(), x: Math.max(4, Math.min(W - 120, x)), y: Math.max(4, y - prefs.text.s * 0.6), w: Math.max(120, Math.min(560, W - x - 30)), v: '', c: prefs.colors.text || INKS[0] }, prefs.text);
   editing = { pv, t, orig: hit || null, snap, sel: null };
+  panelOpen = false;          // writing: the menu stays out of the way (a tap on the box's edge, or on Text, brings it)
   // the box: a move grip, the words (each with its own look), a width grip
   const ta = el('div', { class: 'textEdit', contenteditable: 'true', spellcheck: 'true', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Text', autocapitalize: 'sentences' });
   const grip = el('span', { class: 'textGrip', title: 'Drag to move' }, '✥');
   const widthGrip = el('span', { class: 'textWidth', title: 'Drag to change the width' });
-  const box = el('div', { class: 'textBox' }, grip, ta, widthGrip);
+  const edges = ['top', 'right', 'bottom', 'left'].map((side) => el('span', { class: 'textEdge ' + side, title: 'The text menu', 'aria-label': 'Show the text menu', role: 'button' }));
+  for (const ed of edges) {
+    ed.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+    ed.addEventListener('mousedown', (e) => e.preventDefault());
+    ed.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+    ed.addEventListener('pointerup', (e) => { e.preventDefault(); e.stopPropagation(); if (editing) toggleTextMenu(); });
+  }
+  const box = el('div', { class: 'textBox' }, ...edges, grip, ta, widthGrip);
   editing.box = box; editing.ta = ta;
   pv.div.append(box);
   renderEditor();
@@ -3036,8 +3134,8 @@ function startText(pv, x, y) {
     e.preventDefault();
     typeInEditor(text.replace(/\r\n?/g, '\n'));
   });
-  dragGrip(grip, (dx, dy, s) => { editing.t.x = s.x + dx; editing.t.y = s.y + dy; placeEditing(); }, () => ({ x: editing.t.x, y: editing.t.y }));
-  dragGrip(widthGrip, (dx, dy, s) => { editing.t.w = Math.max(60, Math.min(W - editing.t.x, s.w + dx)); placeEditing(); }, () => ({ w: editing.t.w }));
+  dragGrip(grip, (dx, dy, s) => { editing.t.x = s.x + dx; editing.t.y = s.y + dy; placeEditing(); }, () => ({ x: editing.t.x, y: editing.t.y }), toggleTextMenu);
+  dragGrip(widthGrip, (dx, dy, s) => { editing.t.w = Math.max(60, Math.min(W - editing.t.x, s.w + dx)); placeEditing(); }, () => ({ w: editing.t.w }), toggleTextMenu);
   if (hit) paintPage(pv);
   ta.focus();          // during the tap: the iPad opens the keyboard
   if (hit) setEditorSel(editing.t.v.length, editing.t.v.length);
@@ -3201,14 +3299,23 @@ document.addEventListener('selectionchange', () => {
   }
 });
 
-function dragGrip(handle, onMove, startState) {
+// onTap: a tap that didn't move it
+function dragGrip(handle, onMove, startState, onTap) {
   handle.addEventListener('pointerdown', (e) => {
     e.preventDefault(); e.stopPropagation();
     const k = W / editing.pv.div.clientWidth;
     const sx = e.clientX, sy = e.clientY, s = startState();
+    let moved = false;
     try { handle.setPointerCapture(e.pointerId); } catch (err) { /* */ }
-    const mv = (ev) => onMove((ev.clientX - sx) * k, (ev.clientY - sy) * k, s);
-    const up = () => { handle.removeEventListener('pointermove', mv); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up); };
+    const mv = (ev) => {
+      if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 5) return;
+      moved = true;
+      onMove((ev.clientX - sx) * k, (ev.clientY - sy) * k, s);
+    };
+    const up = (ev) => {
+      handle.removeEventListener('pointermove', mv); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up);
+      if (!moved && onTap && ev.type === 'pointerup' && editing) onTap();
+    };
     handle.addEventListener('pointermove', mv);
     handle.addEventListener('pointerup', up);
     handle.addEventListener('pointercancel', up);

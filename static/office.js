@@ -196,6 +196,7 @@ function startCell(pv, im, r, c) {
     const copy = JSON.parse(JSON.stringify(im));
     pv.page.images = pv.page.images.map((x) => (x === im ? copy : x));
     tableEdit = { pv, im: copy, orig: im, snap, r, c, ta: null };
+    panelOpen = true;          // the table's menu (rows, columns) starts open; Text or × hides it
     im = copy;
   }
   const te = tableEdit;

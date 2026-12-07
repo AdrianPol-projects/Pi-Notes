@@ -145,6 +145,30 @@ input[type=color] { padding: 2px; width: 40px; height: 32px; }
 .floatMenu .wide { flex-basis: 100%; justify-content: center; }
 .floatMenu select { min-height: 32px; padding: 4px 8px; font-size: 13px; }
 .floatMenu .close { position: absolute; right: 6px; top: 6px; }
+.floatMenu { padding-left: 44px; padding-right: 44px; }
+.floatMenu .menuGrip { position: absolute; left: 6px; top: 6px; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; border-radius: 8px;
+  font-size: 18px; color: var(--dim); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
+.floatMenu .menuGrip:hover { background: var(--hover); color: var(--fg); }
+/* dropped somewhere: stays there */
+.floatMenu.free { transform: none; }
+/* at the left or right edge: it stands up, one column */
+.floatMenu.side { transform: none; left: 8px; right: auto; width: 258px; max-width: calc(100vw - 16px); flex-direction: column; flex-wrap: nowrap;
+  align-items: stretch; justify-content: flex-start; padding: 44px 12px 12px; overflow-y: auto; }
+.floatMenu.side.right { left: auto; right: 8px; }
+.floatMenu.side .grp { justify-content: flex-start; }
+.floatMenu.side .wide { flex-basis: auto; }
+.floatMenu.side .slider { width: 100%; }
+.floatMenu.side .slider input { flex: 1; width: auto; min-width: 0; }
+.floatMenu.side .shapes { max-width: 100%; justify-content: flex-start; }
+.floatMenu.side .seg { flex-wrap: wrap; }
+/* the text box's edge: a tap there shows or hides the text menu */
+.textEdge { position: absolute; z-index: 1; cursor: pointer; touch-action: none; border-radius: 6px; }
+.textEdge:hover { background: var(--accent-soft); }
+.textEdge.top { left: -14px; right: -14px; top: -16px; height: 14px; }
+.textEdge.bottom { left: -14px; right: -14px; bottom: -16px; height: 14px; }
+.textEdge.left { left: -16px; top: -2px; bottom: -2px; width: 14px; }
+.textEdge.right { right: -16px; top: -2px; bottom: -2px; width: 14px; }
+.textGrip, .textWidth { z-index: 2; }
 .seg { display: flex; background: var(--hover); border-radius: 10px; padding: 2px; gap: 2px; align-items: center; }
 .seg button { min-height: 30px; padding: 4px 10px; background: transparent; font-weight: 500; font-size: 13px; border-radius: 8px; }
 .seg button.on { background: var(--card); color: var(--accent); font-weight: 700; box-shadow: 0 1px 2px rgba(0,0,0,.14); }
@@ -308,3 +332,11 @@ input[type=color] { padding: 2px; width: 40px; height: 32px; }
 .modal details { display: flex; flex-direction: column; gap: 10px; }
 .modal details > summary { cursor: pointer; padding: 6px 0; }
 .modal details[open] > summary { margin-bottom: 8px; }
+/* phones: the menus scroll sideways rather than push the page wider than the screen */
+@media (max-width: 600px) {
+  .editorBar .menubar { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .editorBar .menubar::-webkit-scrollbar { display: none; }
+  .editorBar .menubar button { flex: none; padding: 6px 8px; }
+  .editorBar .titleInput { width: 20vw; flex: none; }
+  .floatMenu.side { width: min(258px, calc(100vw - 72px)); }
+}
