@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Pi Notes</title>
 <meta name="description" content="Handwritten notes on your own Raspberry Pi">
-<meta name="theme-color" content="#F1EDE4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#181613" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ebebed" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#2e2e32" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=20261207d">
+<link rel="stylesheet" href="style.css?v=20261207e">
 </head>
 <body>
 
@@ -67,49 +67,44 @@
     <input id="nbTitle" class="titleInput" aria-label="Notebook title">
     <span class="grow"></span>
     <span id="syncStatus2" class="sync" role="status"></span>
-    <div class="plate">
+    <div class="linked">
       <button id="undoBtn" class="icon" title="Undo" aria-label="Undo">↶</button>
       <button id="redoBtn" class="icon" title="Redo" aria-label="Redo">↷</button>
     </div>
-    <div class="plate">
-      <button id="pagesBtn" class="icon" title="Pages" aria-label="Pages">▤</button>
-      <button id="exportBtn" class="icon" title="Export" aria-label="Export">⇪</button>
-      <button id="moreBtn" class="icon" title="More" aria-label="More">⋯</button>
+    <div class="linked zoom">
+      <button id="zoomOut" class="icon" aria-label="Zoom out">−</button>
+      <span id="zoomLabel">100%</span>
+      <button id="zoomIn" class="icon" aria-label="Zoom in">+</button>
     </div>
+    <button id="pagesBtn" class="icon" title="Pages" aria-label="Pages">▤</button>
+    <button id="exportBtn" class="icon" title="Export" aria-label="Export">⇪</button>
+    <button id="moreBtn" class="icon" title="Menu" aria-label="Menu">☰</button>
   </header>
   <div id="selectionBar" class="selectionBar" hidden>
-    <span>Selected</span>
+    <span>Selection</span>
     <button id="selColor">Colour</button>
     <button id="selCopy">Duplicate</button>
     <button id="selDelete" class="danger">Delete</button>
     <button id="selDone" class="primary">Done</button>
   </div>
-  <main id="pages" class="pages"></main>
-  <div class="tray">
-    <div class="options" id="options"></div>
-    <div class="toolbar" id="toolbar">
-      <div class="tools" role="radiogroup" aria-label="Tools">
-        <button data-tool="pen" class="tool" title="Pen (pressure)"><span class="ic">✒︎</span><span class="name">Pen</span></button>
-        <button data-tool="marker" class="tool" title="Fineliner"><span class="ic">✎</span><span class="name">Fine</span></button>
-        <button data-tool="pencil" class="tool" title="Pencil"><span class="ic">✏︎</span><span class="name">Pencil</span></button>
-        <button data-tool="hl" class="tool" title="Highlighter"><span class="ic">▬</span><span class="name">Marker</span></button>
-        <button data-tool="eraser" class="tool" title="Eraser"><span class="ic">⌫</span><span class="name">Eraser</span></button>
-        <button data-tool="shape" class="tool" title="Shapes"><span class="ic">△</span><span class="name">Shapes</span></button>
-        <button data-tool="text" class="tool" title="Text"><span class="ic" style="font-family:var(--serif)">T</span><span class="name">Text</span></button>
-        <button data-tool="lasso" class="tool" title="Lasso: select, move, resize"><span class="ic">◌</span><span class="name">Lasso</span></button>
-        <button id="insertBtn" class="tool" title="Insert a picture or PDF"><span class="ic">⊕</span><span class="name">Insert</span><i class="blot" style="visibility:hidden"></i></button>
-      </div>
-      <div class="zoom">
-        <button id="zoomOut" class="icon small" aria-label="Zoom out">−</button>
-        <span id="zoomLabel">100%</span>
-        <button id="zoomIn" class="icon small" aria-label="Zoom in">+</button>
-      </div>
-    </div>
+  <div class="canvasArea">
+    <main id="pages" class="pages"></main>
+    <nav class="penbar" id="toolbar" aria-label="Pens">
+      <button data-tool="brush" class="tool" title="Brush"><span class="ic">🖌︎</span><span class="name">Brush</span></button>
+      <button data-tool="shaper" class="tool" title="Shaper"><span class="ic">△</span><span class="name">Shaper</span></button>
+      <button data-tool="text" class="tool" title="Typewriter: text"><span class="ic tt">T</span><span class="name">Text</span></button>
+      <button data-tool="eraser" class="tool" title="Eraser"><span class="ic">⌫</span><span class="name">Eraser</span></button>
+      <button data-tool="lasso" class="tool" title="Selector"><span class="ic">⬚</span><span class="name">Select</span></button>
+      <span class="sep"></span>
+      <button id="insertBtn" class="tool" title="Insert a picture or PDF"><span class="ic">⊕</span><span class="name">Insert</span></button>
+    </nav>
+    <div class="penPanel" id="options" hidden></div>
+    <div class="colorpicker" id="colors"></div>
   </div>
 </section>
 
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="app.js?v=20261207d"></script>
+<script src="app.js?v=20261207e"></script>
 </body>
 </html>

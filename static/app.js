@@ -37,6 +37,106 @@ const FONTS = {
 };
 const SHAPES = { line: '╱ Line', arrow: '→ Arrow', rect: '▭ Box', ellipse: '◯ Ellipse', triangle: '△ Triangle' };
 
+// ---- Rnote's stroke engine (rnote-compose, GPL-3.0-or-later, by The Rnote Authors), built for the
+// browser as WebAssembly (ink/, see ../ink): the pens build and draw strokes the way Rnote does.
+const INK_VERSION = '20261207e';
+let ink = null;
+const inkReady = import('./ink/pinotes_ink.js?v=' + INK_VERSION).then(async (m) => {
+  await m.default({ module_or_path: 'ink/pinotes_ink_bg.wasm?v=' + INK_VERSION });
+  ink = m;
+  return m;
+}).catch((e) => { console.error('Rnote engine', e); return null; });
+
+// Rnote's palette (GNOME's colours)
+const PALETTE = ['#000000', '#ffffff', '#9a9996', '#e01b24', '#ff7800', '#f6d32d', '#33d17a', '#3584e4', '#9141ac', '#865e3c'];
+const RN_SHAPES = {
+  line: 'Line', arrow: 'Arrow', rectangle: 'Rectangle', ellipse: 'Ellipse', foci_ellipse: 'Ellipse (foci)', grid: 'Grid',
+  coord_system_2d: '2D axes', quadrant_coord_system_2d: 'Quadrant axes', coord_system_3d: '3D axes',
+  quadbez: 'Quadratic curve', cubbez: 'Cubic curve', polyline: 'Polyline', polygon: 'Polygon',
+};
+const RN_SHAPE_ICONS = { line: '╱', arrow: '↗', rectangle: '▭', ellipse: '◯', foci_ellipse: '⬭', grid: '▦', coord_system_2d: '┼', quadrant_coord_system_2d: '└',
+  coord_system_3d: '⊹', quadbez: '⌒', cubbez: '∿', polyline: '⟋', polygon: '⬠' };
+const MULTI_TAP = new Set(['grid', 'quadbez', 'cubbez', 'polyline', 'polygon', 'foci_ellipse']);
+const CURVES = { const: 'Constant', linear: 'Linear', sqrt: 'Square root', cbrt: 'Cube root', pow2: 'Squared', pow3: 'Cubed' };
+
+function rgba(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255, a: a == null ? 1 : a };
+}
+const seed = () => Math.floor(Math.random() * 2 ** 31);
+// Rnote's style for the pen in hand (its own option names)
+function rnStyle(kind) {
+  const b = prefs.rn.brush, sh = prefs.rn.shaper;
+  if (kind === 'brush') {
+    if (b.style === 'textured') {
+      const st = JSON.parse(ink.default_style('textured'));
+      Object.assign(st.textured, { seed: seed(), stroke_width: b.width.textured, stroke_color: rgba(b.color), pressure_curve: b.curve, density: b.density });
+      return st;
+    }
+    const st = JSON.parse(ink.default_style('smooth'));
+    if (b.style === 'marker') Object.assign(st.smooth, { stroke_width: b.width.marker, stroke_color: rgba(b.markerColor, 0.45), pressure_curve: 'const', line_cap: 'straight' });
+    else Object.assign(st.smooth, { stroke_width: b.width.solid, stroke_color: rgba(b.color), pressure_curve: b.curve, line_cap: 'rounded' });
+    return st;
+  }
+  const fill = sh.fill ? rgba(sh.fill, sh.style === 'rough' ? 1 : 0.35) : null;
+  if (sh.style === 'rough') {
+    const st = JSON.parse(ink.default_style('rough'));
+    Object.assign(st.rough, { seed: seed(), stroke_width: sh.width, stroke_color: rgba(sh.color), fill_color: fill, fill_style: sh.fillStyle || 'hachure' });
+    return st;
+  }
+  const st = JSON.parse(ink.default_style('smooth'));
+  Object.assign(st.smooth, { stroke_width: sh.width, stroke_color: rgba(sh.color), fill_color: fill, line_style: sh.line || 'solid', line_cap: 'rounded' });
+  return st;
+}
+function rnConstraints() {
+  const sh = prefs.rn.shaper;
+  return JSON.stringify({ enabled: !!sh.constraints, ratios: sh.ratios });
+}
+// a kept Rnote stroke: { t: 'rn', j: Rnote's JSON ({path|shape, style}), b: its bounds, hl: under the ink }
+function rnStroke(j, hl) {
+  const s = { t: 'rn', j };
+  if (hl) s.hl = 1;
+  try { s.b = Array.from(ink.bounds(JSON.stringify(j))).map((v) => Math.round(v * 10) / 10); } catch (e) { s.b = [0, 0, 0, 0]; }
+  return s;
+}
+const rnCache = new WeakMap();      // stroke -> its drawing (Path2D ops)
+function rnOps(s) {
+  let ops = rnCache.get(s);
+  if (ops) return ops;
+  if (!ink) return null;
+  try { ops = compileOps(JSON.parse(ink.render(JSON.stringify(s.j)))); } catch (e) { ops = []; }
+  rnCache.set(s, ops);
+  return ops;
+}
+function compileOps(raw) {
+  return raw.map((o) => (o[0] === 'f'
+    ? { f: true, p: new Path2D(o[1]), c: [o[2], o[3], o[4], o[5]], eo: o[6] }
+    : { f: false, p: new Path2D(o[1]), c: [o[2], o[3], o[4], o[5]], w: o[6], cap: ['butt', 'round', 'square'][o[7]] || 'butt', join: ['miter', 'round', 'bevel'][o[8]] || 'round', dash: o[9] }));
+}
+function drawOps(ctx, ops, scale, dark) {
+  ctx.save();
+  ctx.scale(scale, scale);
+  for (const o of ops) {
+    let [r, g, b, a] = o.c;
+    if (dark && r < 40 && g < 40 && b < 40) r = g = b = 236;           // black ink shows on dark paper
+    const col = `rgba(${r},${g},${b},${a / 255})`;
+    if (o.f) { ctx.fillStyle = col; ctx.fill(o.p, o.eo ? 'evenodd' : 'nonzero'); }
+    else {
+      ctx.strokeStyle = col; ctx.lineWidth = o.w; ctx.lineCap = o.cap; ctx.lineJoin = o.join;
+      ctx.setLineDash(o.dash || []);
+      ctx.stroke(o.p);
+    }
+  }
+  ctx.restore();
+}
+const rnPoints = new WeakMap();     // stroke -> points along it (hitting it)
+function strokePoints(s) {
+  if (s.t !== 'rn') return null;
+  let p = rnPoints.get(s);
+  if (!p && ink) { try { p = Array.from(ink.points(JSON.stringify(s.j))); } catch (e) { p = []; } rnPoints.set(s, p); }
+  return p || [];
+}
+
 const $ = (id) => document.getElementById(id);
 const now = () => Date.now();
 const uid = () => (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '') : Math.random().toString(36).slice(2) + now().toString(36));
@@ -51,6 +151,15 @@ const prefs = Object.assign({
   text: { f: 'fraunces', s: 28, b: false, i: false, u: false, al: 'left', bg: '', bd: false },
 }, safeJSON(localStorage.getItem(PREFS_STORE)) || {});
 for (const k of ['shape', 'text']) if (!prefs.colors[k]) prefs.colors[k] = INKS[0];
+prefs.rn = Object.assign({}, prefs.rn);
+prefs.rn.brush = Object.assign({ style: 'solid', builder: 'modeled', curve: 'linear', color: '#000000', markerColor: '#f6d32d', density: 5,
+  width: { solid: 2.5, marker: 12, textured: 6 } }, prefs.rn.brush);
+prefs.rn.shaper = Object.assign({ shape: 'rectangle', style: 'smooth', width: 2, color: '#000000', fill: null, fillStyle: 'hachure', line: 'solid',
+  constraints: false, ratios: ['horizontal', 'vertical', 'one_to_one'] }, prefs.rn.shaper);
+prefs.rn.palette = prefs.rn.palette || 'stroke';
+// the tools of before: Rnote's pens
+const OLD_TOOLS = { pen: 'brush', marker: 'brush', pencil: 'brush', hl: 'brush', shape: 'shaper' };
+if (OLD_TOOLS[prefs.tool]) prefs.tool = OLD_TOOLS[prefs.tool];
 if (prefs.widths.shape == null) prefs.widths.shape = 1;
 function savePrefs() { try { localStorage.setItem(PREFS_STORE, JSON.stringify(prefs)); } catch (e) { /* private mode */ } }
 function safeJSON(s) { try { return JSON.parse(s); } catch (e) { return null; } }
@@ -638,14 +747,10 @@ const monthOf = (t) => new Date(t || now()).toLocaleDateString([], { month: 'lon
 
 // a closed notebook: cloth with a cream label, or (imported PDFs) the first page behind a cloth spine
 function bookCover(nb) {
-  const cloth = clothOf(nb);
-  if (nb.coverStyle === 'page') {
-    const img = el('img', { alt: '' });
-    pageThumbnail(nb.pages[0], 240).then((url) => { img.src = url; });
-    return el('div', { class: 'cover pageCover', style: { '--spine': cloth } }, img);
-  }
-  return el('div', { class: 'cover', style: { backgroundColor: cloth } },
-    el('div', { class: 'label' }, el('b', {}, nb.title || 'Notebook'), el('span', {}, monthOf(nb.created))));
+  // the first page on a card, the notebook's colour as a stripe (as GNOME shows files)
+  const img = el('img', { alt: '' });
+  pageThumbnail(nb.pages[0], 240).then((url) => { img.src = url; });
+  return el('div', { class: 'coverIn' }, img, el('i', { class: 'tag', style: { background: clothOf(nb) } }));
 }
 function bookCard(r) {
   const nb = r.nb;
@@ -656,7 +761,7 @@ function bookCard(r) {
     el('div', { class: 'cardMeta' },
       el('span', { class: 'meta' }, nb.pages.length + (nb.pages.length === 1 ? ' page' : ' pages'), r.dirty ? el('span', { class: 'unsynced' }, ' · not uploaded yet') : null),
       menu));
-  if (nb.coverStyle === 'page') card.insertBefore(el('div', { class: 'cardTitle' }, nb.title), card.children[2]);
+  card.insertBefore(el('div', { class: 'cardTitle' }, nb.title || 'Notebook'), card.children[2]);
   card.addEventListener('click', () => openNotebook(r.id));
   card.addEventListener('keydown', (e) => { if (e.key === 'Enter') openNotebook(r.id); });
   return card;
@@ -832,6 +937,7 @@ function inkColor(c, dark) {
 
 // one stroke: pen widths follow the pressure; the others keep theirs; shapes have straight sides
 function drawStroke(ctx, s, scale, dark) {
+  if (s.t === 'rn') { const ops = rnOps(s); if (ops) drawOps(ctx, ops, scale, dark); return; }
   const p = s.p, n = p.length / 3;
   if (!n) return;
   ctx.save();
@@ -949,13 +1055,15 @@ function renderPage(ctx, page, scale, skip, onAsset) {
     else { ctx.fillStyle = 'rgba(128,128,128,0.15)'; ctx.fillRect(im.x * scale, im.y * scale, im.w * scale, im.h * scale); }
   }
   // highlighter under the ink
-  for (const s of page.strokes) if (s.t === 'hl' && !(skip && skip.has(s))) drawStroke(ctx, s, scale, dark);
-  for (const s of page.strokes) if (s.t !== 'hl' && !(skip && skip.has(s))) drawStroke(ctx, s, scale, dark);
+  const under = (s) => s.t === 'hl' || s.hl;
+  for (const s of page.strokes) if (under(s) && !(skip && skip.has(s))) drawStroke(ctx, s, scale, dark);
+  for (const s of page.strokes) if (!under(s) && !(skip && skip.has(s))) drawStroke(ctx, s, scale, dark);
   for (const t of page.texts) if (!(skip && skip.has(t))) drawText(ctx, t, scale, dark);
 }
 
 async function pageCanvas(page, width) {
   await ensureAssets(page);
+  await inkReady;
   const c = document.createElement('canvas');
   const scale = width / W;
   c.width = Math.round(width); c.height = Math.round(ph(page) * scale);
@@ -1179,87 +1287,147 @@ window.addEventListener('pagehide', () => { commitText(); flushSave(); });
 
 const opt = (content, active, onclick, title) => button(content, onclick, 'opt' + (active ? ' active' : ''), { title: title || '', 'aria-pressed': active ? 'true' : 'false' });
 
+let panelOpen = false;          // the pen's settings (tap the pen in hand again, as in Rnote)
+
 function buildToolbar() {
   for (const b of document.querySelectorAll('.tool[data-tool]')) {
     b.classList.toggle('active', b.dataset.tool === prefs.tool);
     b.onclick = () => {
-      if (prefs.tool !== b.dataset.tool) commitText();
-      prefs.tool = b.dataset.tool; savePrefs();
-      if (prefs.tool !== 'lasso') clearSelection();
+      const t = b.dataset.tool;
+      if (prefs.tool === t) { panelOpen = !panelOpen; buildToolbar(); return; }
+      commitText();
+      cancelShaping();
+      prefs.tool = t; savePrefs();
+      panelOpen = false;
+      if (t !== 'lasso') clearSelection();
       buildToolbar();
     };
-  }
-  for (const b of document.querySelectorAll('.tool[data-tool]')) {
-    const t = b.dataset.tool;
-    let blot = b.querySelector('.blot');
-    if (!blot) { blot = el('i', { class: 'blot' }); b.append(blot); }
-    const ink = prefs.colors[t] && t !== 'text' ? prefs.colors[t] : '';
-    blot.style.background = ink || 'transparent';
-    blot.style.visibility = ink ? 'visible' : 'hidden';   // keeps every tool's name on one line
   }
   const tool = prefs.tool;
   const o = $('options');
   o.innerHTML = '';
-  const colorRow = (list, key) => {
-    const r = el('div', { class: 'group' });
-    for (const c of list) {
-      r.append(button('', () => {
-        prefs.colors[key] = c; savePrefs();
-        if (key === 'text' && editing) styleEditing({ c });
-        buildToolbar();
-      }, 'swatch' + (prefs.colors[key] === c ? ' active' : ''), { style: { background: c }, 'aria-label': 'Colour ' + c }));
+  const B = prefs.rn.brush, S = prefs.rn.shaper;
+  const set = (fn) => () => { fn(); savePrefs(); buildToolbar(); };
+  const head = (t) => el('div', { class: 'phead' }, t);
+  const seg = (items, value, pick) => el('div', { class: 'seg' }, ...items.map(([v, label, title]) =>
+    button(label, set(() => pick(v)), v === value ? 'on' : '', { title: title || '' })));
+  const slider = (label, value, min, max, step, onInput) => {
+    const out = el('span', { class: 'num' }, String(value));
+    const r = el('input', { type: 'range', min, max, step, value });
+    r.addEventListener('input', () => { out.textContent = r.value; onInput(parseFloat(r.value)); savePrefs(); });
+    return el('label', { class: 'slider' }, el('span', {}, label), r, out);
+  };
+  const check = (label, on, flip) => el('label', { class: 'switch' }, el('span', {}, label),
+    el('input', { type: 'checkbox', checked: !!on, onchange: (e) => { flip(e.target.checked); savePrefs(); buildToolbar(); } }));
+  let show = panelOpen;
+
+  if (tool === 'brush') {
+    o.append(head('Brush'),
+      seg([['solid', 'Solid'], ['marker', 'Marker'], ['textured', 'Textured']], B.style, (v) => { B.style = v; }),
+      slider('Width', B.width[B.style], B.style === 'marker' ? 2 : 0.5, B.style === 'marker' ? 60 : 30, 0.5, (v) => { B.width[B.style] = v; }));
+    if (B.style !== 'marker') {
+      const sel = el('select', { onchange: (e) => { B.curve = e.target.value; savePrefs(); } }, ...Object.entries(CURVES).map(([k, v]) => el('option', { value: k, selected: k === B.curve }, v)));
+      o.append(el('label', { class: 'row2' }, el('span', {}, 'Pressure curve'), sel));
     }
-    return r;
-  };
-  const widthRow = (key) => {
-    const r = el('div', { class: 'group' });
-    WIDTHS[key].forEach((w, i) => {
-      const d = Math.min(22, Math.max(4, key === 'hl' || key === 'eraser' ? w / 2 : w * 2));
-      r.append(button(el('i', { style: { width: d + 'px', height: d + 'px' } }), () => { prefs.widths[key] = i; savePrefs(); buildToolbar(); },
-        'width' + (prefs.widths[key] === i ? ' active' : ''), { 'aria-label': 'Size ' + (i + 1) }));
-    });
-    return r;
-  };
-  if (tool === 'pen' || tool === 'marker' || tool === 'pencil') o.append(colorRow(INKS, tool), widthRow(tool));
-  else if (tool === 'hl') o.append(colorRow(HIGHLIGHTS, 'hl'), widthRow('hl'));
-  else if (tool === 'eraser') {
-    o.append(el('div', { class: 'group' },
-      opt('Whole strokes', prefs.eraseMode === 'whole', () => { prefs.eraseMode = 'whole'; savePrefs(); buildToolbar(); }, 'Erase every stroke you touch'),
-      opt('Part', prefs.eraseMode === 'part', () => { prefs.eraseMode = 'part'; savePrefs(); buildToolbar(); }, 'Erase only where you go over')),
-    el('div', { class: 'group' }, opt('Highlighter only', prefs.eraseHlOnly, () => { prefs.eraseHlOnly = !prefs.eraseHlOnly; savePrefs(); buildToolbar(); })),
-    widthRow('eraser'));
-  } else if (tool === 'shape') {
-    const g = el('div', { class: 'group' });
-    for (const [k, v] of Object.entries(SHAPES)) g.append(opt(v, prefs.shape === k, () => { prefs.shape = k; savePrefs(); buildToolbar(); }));
-    o.append(g, el('div', { class: 'group' }, opt('Filled', prefs.shapeFill, () => { prefs.shapeFill = !prefs.shapeFill; savePrefs(); buildToolbar(); })),
-      colorRow(INKS, 'shape'), widthRow('shape'));
+    if (B.style === 'textured') o.append(slider('Density', B.density, 1, 15, 0.5, (v) => { B.density = v; }));
+    o.append(el('div', { class: 'phead small' }, 'Smoothing'),
+      seg([['modeled', 'Modeled', 'Rnote’s stroke modeler: smooth, and keeps up'], ['curved', 'Curved'], ['simple', 'Simple']], B.builder, (v) => { B.builder = v; }));
+  } else if (tool === 'shaper') {
+    const grid = el('div', { class: 'shapes' });
+    for (const [k, v] of Object.entries(RN_SHAPES)) grid.append(button(el('span', {}, RN_SHAPE_ICONS[k]), set(() => { cancelShaping(); S.shape = k; }), k === S.shape ? 'on' : '', { title: v, 'aria-label': v }));
+    o.append(head(RN_SHAPES[S.shape] + (MULTI_TAP.has(S.shape) ? ' · tap for each point' : '')), grid,
+      seg([['smooth', 'Smooth'], ['rough', 'Rough']], S.style, (v) => { S.style = v; }),
+      slider('Width', S.width, 0.5, 20, 0.5, (v) => { S.width = v; }));
+    if (S.style === 'smooth') {
+      const ls = el('select', { onchange: (e) => { S.line = e.target.value; savePrefs(); } },
+        ...[['solid', 'Solid line'], ['dotted', 'Dotted'], ['dashed_narrow', 'Dashed'], ['dashed_equidistant', 'Dashed (even)']].map(([k, v]) => el('option', { value: k, selected: k === S.line }, v)));
+      o.append(el('label', { class: 'row2' }, el('span', {}, 'Line'), ls));
+    } else {
+      const fs = el('select', { onchange: (e) => { S.fillStyle = e.target.value; savePrefs(); } },
+        ...[['hachure', 'Hachure'], ['solid', 'Solid'], ['zig_zag', 'Zig-zag'], ['zig_zag_line', 'Zig-zag line'], ['crosshatch', 'Crosshatch'], ['dots', 'Dots'], ['dashed', 'Dashed']]
+          .map(([k, v]) => el('option', { value: k, selected: k === S.fillStyle }, v)));
+      o.append(el('label', { class: 'row2' }, el('span', {}, 'Fill style'), fs));
+    }
+    const ratio = (k, label) => el('label', { class: 'chip' }, el('input', { type: 'checkbox', checked: S.ratios.includes(k),
+      onchange: (e) => { S.ratios = e.target.checked ? [...new Set(S.ratios.concat(k))] : S.ratios.filter((x) => x !== k); savePrefs(); } }), label);
+    o.append(check('Snap (or hold Shift)', S.constraints, (v) => { S.constraints = v; }),
+      el('div', { class: 'chips' }, ratio('horizontal', 'Horizontal'), ratio('vertical', 'Vertical'), ratio('one_to_one', '1:1'), ratio('three_to_two', '3:2'), ratio('golden', 'Golden')));
+    if (shaping) {
+      show = true;
+      o.prepend(el('div', { class: 'pending' }, el('span', {}, 'Tap for the next point'),
+        button('Done', () => finishShaping(), 'primary'), button('Cancel', () => cancelShaping())));
+    }
+  } else if (tool === 'eraser') {
+    o.append(head('Eraser'),
+      seg([['whole', 'Whole strokes', 'Rnote: trash colliding strokes'], ['part', 'Split', 'Rnote: split colliding strokes']], prefs.eraseMode, (v) => { prefs.eraseMode = v; }),
+      check('Only the marker (highlighter)', prefs.eraseHlOnly, (v) => { prefs.eraseHlOnly = v; }),
+      el('div', { class: 'phead small' }, 'Size'),
+      seg(WIDTHS.eraser.map((w, i) => [i, ['Small', 'Medium', 'Large'][i]]), prefs.widths.eraser || 0, (v) => { prefs.widths.eraser = v; }));
   } else if (tool === 'text') {
     const ts = editing ? editing.t : prefs.text;
-    const set = (patch) => { Object.assign(prefs.text, patch); savePrefs(); if (editing) styleEditing(patch); buildToolbar(); };
-    const fonts = el('div', { class: 'group' });
-    for (const [k, f] of Object.entries(FONTS)) fonts.append(opt(el('span', { style: { fontFamily: f.css } }, f.name), ts.f === k, () => set({ f: k })));
-    const size = el('div', { class: 'group' },
-      button('A−', () => set({ s: Math.max(10, Math.round(ts.s / 1.15)) }), 'opt', { 'aria-label': 'Smaller' }),
-      el('span', { class: 'num' }, String(Math.round(ts.s))),
-      button('A+', () => set({ s: Math.min(160, Math.round(ts.s * 1.15)) }), 'opt', { 'aria-label': 'Bigger' }));
-    const style = el('div', { class: 'group' },
-      opt(el('b', {}, 'B'), ts.b, () => set({ b: !ts.b }), 'Bold'), opt(el('i', {}, 'I'), ts.i, () => set({ i: !ts.i }), 'Italic'),
-      opt(el('u', {}, 'U'), ts.u, () => set({ u: !ts.u }), 'Underline'));
-    const align = el('div', { class: 'group' },
-      opt('⯇', ts.al === 'left', () => set({ al: 'left' }), 'Align left'), opt('≡', ts.al === 'center', () => set({ al: 'center' }), 'Centre'),
-      opt('⯈', ts.al === 'right', () => set({ al: 'right' }), 'Align right'));
-    const bgs = el('div', { class: 'group' }, el('span', { class: 'label' }, 'Fill'));
-    for (const c of TEXT_BGS) bgs.append(button(c ? '' : '∅', () => set({ bg: c }), 'swatch' + ((ts.bg || '') === c ? ' active' : ''), { style: { background: c || 'transparent' }, 'aria-label': c ? 'Fill ' + c : 'No fill' }));
-    bgs.append(opt('Border', ts.bd, () => set({ bd: !ts.bd })));
-    o.append(fonts, size, style, align, colorRow(INKS, 'text'), bgs);
-    if (editing) o.append(el('div', { class: 'group' }, button('Delete box', () => deleteEditing(), 'opt danger'), button('Done', () => commitText(), 'opt primary')));
-    else o.append(el('span', { class: 'hint' }, 'Tap the page to write; tap a box to change it'));
+    const setT = (patch) => () => { Object.assign(prefs.text, patch); savePrefs(); if (editing) styleEditing(patch); buildToolbar(); };
+    const font = el('select', { onchange: (e) => setT({ f: e.target.value })() }, ...Object.entries(FONTS).map(([k, f]) => el('option', { value: k, selected: ts.f === k }, f.name)));
+    o.append(head(editing ? 'Text box' : 'Text'),
+      el('label', { class: 'row2' }, el('span', {}, 'Font'), font),
+      el('div', { class: 'seg' },
+        button('A−', setT({ s: Math.max(10, Math.round(ts.s / 1.15)) }), '', { 'aria-label': 'Smaller' }),
+        el('span', { class: 'num' }, String(Math.round(ts.s))),
+        button('A+', setT({ s: Math.min(160, Math.round(ts.s * 1.15)) }), '', { 'aria-label': 'Bigger' })),
+      el('div', { class: 'seg' },
+        button(el('b', {}, 'B'), setT({ b: !ts.b }), ts.b ? 'on' : '', { 'aria-label': 'Bold' }),
+        button(el('i', {}, 'I'), setT({ i: !ts.i }), ts.i ? 'on' : '', { 'aria-label': 'Italic' }),
+        button(el('u', {}, 'U'), setT({ u: !ts.u }), ts.u ? 'on' : '', { 'aria-label': 'Underline' })),
+      el('div', { class: 'seg' },
+        button('Left', setT({ al: 'left' }), ts.al === 'left' ? 'on' : ''), button('Centre', setT({ al: 'center' }), ts.al === 'center' ? 'on' : ''),
+        button('Right', setT({ al: 'right' }), ts.al === 'right' ? 'on' : '')),
+      check('Border', ts.bd, (v) => { prefs.text.bd = v; if (editing) styleEditing({ bd: v }); }));
+    if (editing) {
+      show = true;
+      o.append(el('div', { class: 'pending' }, button('Delete box', () => deleteEditing(), 'danger'), button('Done', () => commitText(), 'primary')));
+    }
   } else if (tool === 'lasso') {
-    o.append(el('span', { class: 'hint' }, 'Circle ink, text or pictures: then drag them, or the corner to resize'));
+    o.append(head('Selector'), el('p', { class: 'hint' }, 'Circle strokes, text or pictures. Then drag them, or the corner to resize.'));
   }
-  // keep the text box's keyboard: tapping these buttons doesn't take the focus away
-  for (const b of o.querySelectorAll('button')) b.addEventListener('pointerdown', (e) => { if (editing) e.preventDefault(); });
+  o.hidden = !show;
+  for (const b of o.querySelectorAll('button, select, input')) b.addEventListener('pointerdown', (e) => { if (editing && e.target.tagName === 'BUTTON') e.preventDefault(); });
+  buildColors();
   $('zoomLabel').textContent = Math.round(prefs.zoom * 100) + '%';
+}
+
+// Rnote's colour picker: the colour for the outline (and the fill, for shapes), then the palette
+function buildColors() {
+  const c = $('colors');
+  c.innerHTML = '';
+  const tool = prefs.tool, B = prefs.rn.brush, S = prefs.rn.shaper;
+  if (!['brush', 'shaper', 'text'].includes(tool)) { c.hidden = true; return; }
+  c.hidden = false;
+  let target = 'stroke';
+  if (tool === 'shaper' && prefs.rn.palette === 'fill') target = 'fill';
+  const current = tool === 'brush' ? (B.style === 'marker' ? B.markerColor : B.color)
+    : tool === 'shaper' ? (target === 'fill' ? S.fill : S.color) : (editing ? editing.t.c : prefs.colors.text);
+  const pickColor = (col) => {
+    if (tool === 'brush') { if (B.style === 'marker') B.markerColor = col; else B.color = col; }
+    else if (tool === 'shaper') { if (target === 'fill') S.fill = col; else S.color = col; }
+    else { prefs.colors.text = col; if (editing) styleEditing({ c: col }); }
+    savePrefs(); buildColors();
+  };
+  if (tool === 'shaper') {
+    c.append(el('div', { class: 'wells' },
+      button(el('i', { style: { background: S.color } }), () => { prefs.rn.palette = 'stroke'; savePrefs(); buildColors(); }, 'well' + (target === 'stroke' ? ' on' : ''), { title: 'Outline colour' }),
+      button(el('i', { class: S.fill ? '' : 'none', style: { background: S.fill || 'transparent' } }), () => { prefs.rn.palette = 'fill'; savePrefs(); buildColors(); }, 'well fill' + (target === 'fill' ? ' on' : ''), { title: 'Fill colour' })));
+  } else {
+    c.append(el('div', { class: 'wells' }, el('span', { class: 'well on' }, el('i', { style: { background: current } }))));
+  }
+  const pal = el('div', { class: 'palette' });
+  for (const col of (tool === 'brush' && B.style === 'marker' ? ['#f6d32d', '#8ff0a4', '#99c1f1', '#f66151', '#ffbe6f', '#dc8add'] : PALETTE)) {
+    pal.append(button('', () => pickColor(col), 'dot' + (current === col ? ' on' : ''), { style: { background: col }, 'aria-label': col }));
+  }
+  if (target === 'fill') pal.append(button('∅', () => { S.fill = null; savePrefs(); buildColors(); }, 'dot none' + (!S.fill ? ' on' : ''), { 'aria-label': 'No fill', title: 'No fill' }));
+  const custom = el('input', { type: 'color', value: current || '#000000', 'aria-label': 'Another colour' });
+  custom.addEventListener('input', () => pickColor(custom.value));
+  pal.append(el('label', { class: 'dot custom', title: 'Another colour' }, custom));
+  c.append(pal);
+  for (const b of c.querySelectorAll('button')) b.addEventListener('pointerdown', (e) => { if (editing) e.preventDefault(); });
 }
 $('zoomIn').addEventListener('click', () => setZoom(prefs.zoom * 1.25));
 $('zoomOut').addEventListener('click', () => setZoom(prefs.zoom / 1.25));
@@ -1393,6 +1561,8 @@ document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
   if ((e.key === 'Delete' || e.key === 'Backspace') && selection) { e.preventDefault(); deleteSelection(); }
+  if (e.key === 'Enter' && shaping) { e.preventDefault(); finishShaping(); }
+  if (e.key === 'Escape' && shaping) { e.preventDefault(); cancelShaping(); }
 });
 
 // ---- input -----------------------------------------------------------------------------------------
@@ -1448,6 +1618,12 @@ function attachInput(pv) {
     begin(activePointer, e);
   });
   live.addEventListener('pointermove', (e) => {
+    if (!activePointer && shaping && shaping.pv === pv) {          // hovering: the next point of the shape
+      const [x, y] = toPage(pv, e);
+      shaping.ink.event(2, x, y, 0.5, e.shiftKey);
+      if (!shaping.frame) shaping.frame = requestAnimationFrame(() => { if (shaping) { shaping.frame = 0; drawPreview(pv, shaping.ink); } });
+      return;
+    }
     if (!activePointer || activePointer.id !== e.pointerId) return;
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     for (const ce of (evs.length ? evs : [e])) move(activePointer, ce);
@@ -1455,7 +1631,7 @@ function attachInput(pv) {
   const finish = (e) => {
     if (!activePointer || activePointer.id !== e.pointerId) return;
     const a = activePointer; activePointer = null;
-    end(a, e.type === 'pointercancel');
+    end(a, e.type === 'pointercancel', e);
   };
   live.addEventListener('pointerup', finish);
   live.addEventListener('pointercancel', finish);
@@ -1467,6 +1643,8 @@ function pressure(e) {
 }
 const liveCtx = (pv) => pv.live.getContext('2d');
 const clearLive = (pv) => liveCtx(pv).clearRect(0, 0, pv.live.width, pv.live.height);
+
+let shaping = null;   // a shape that takes several taps (a grid, curves, polylines...): { pv, ink }
 
 function begin(a, e) {
   const [x, y] = toPage(a.pv, e);
@@ -1480,9 +1658,31 @@ function begin(a, e) {
     return;
   }
   if (a.tool === 'eraser') { a.snap = snapshot({ kind: 'page', idx: pageIdx(a.pv.page) }); a.erased = 0; eraseAt(a, x, y); return; }
-  if (a.tool === 'shape') { a.end = [x, y]; return; }
-  a.stroke = { t: a.tool, c: prefs.colors[a.tool] || INKS[0], w: WIDTHS[a.tool][prefs.widths[a.tool] || 0], p: [] };
-  addPoint(a, x, y, pressure(e));
+  if (!ink) { toast('The pens are still loading…'); a.tool = 'none'; return; }
+  const pr = pressure(e);
+  if (a.tool === 'shaper' && shaping && shaping.pv === a.pv) {     // the next tap of a shape
+    a.ink = shaping.ink;
+  } else {
+    if (shaping) cancelShaping();
+    const kind = a.tool === 'brush' ? 'path:' + prefs.rn.brush.builder : 'shape:' + prefs.rn.shaper.shape;
+    a.style = rnStyle(a.tool);
+    try { a.ink = new ink.Ink(kind, JSON.stringify(a.style), a.tool === 'shaper' ? rnConstraints() : '', x, y, pr); }
+    catch (err) { toast('That didn’t work: ' + err); a.tool = 'none'; return; }
+    a.inkKind = kind;
+  }
+  inkEvent(a, 0, x, y, pr, e.shiftKey);
+}
+
+// a pen event for Rnote's builder; the preview on the live layer (once a frame)
+function inkEvent(a, kind, x, y, pr, shift) {
+  const done = a.ink.event(kind, x, y, pr, !!shift);
+  if (!a.frame) a.frame = requestAnimationFrame(() => { a.frame = 0; drawPreview(a.pv, a.ink); });
+  return done;
+}
+function drawPreview(pv, k) {
+  clearLive(pv);
+  if (!k || !k.__wbg_ptr) return;     // finished (and freed) meanwhile
+  try { drawOps(liveCtx(pv), compileOps(JSON.parse(k.preview(1))), pv.scale, isDarkPaper(pv.page.paper)); } catch (e) { /* */ }
 }
 
 function move(a, e) {
@@ -1497,24 +1697,13 @@ function move(a, e) {
     a.pts.push(x, y); drawLasso(a); return;
   }
   if (a.tool === 'eraser') { eraseAt(a, x, y); return; }
-  if (a.tool === 'shape') { a.end = [x, y]; const s = makeShape(a); clearLive(a.pv); if (s) drawStroke(liveCtx(a.pv), s, a.pv.scale, isDarkPaper(a.pv.page.paper)); return; }
-  if (Math.hypot(x - a.last[0], y - a.last[1]) < 0.6) return;
-  addPoint(a, x, y, pressure(e));
-}
-
-function addPoint(a, x, y, pr) {
-  const s = a.stroke;
-  const n = s.p.length;
-  const p = n ? s.p[n - 1] * 0.5 + pr * 0.5 : pr;     // smooth the pressure a little (it jumps on some pens)
-  s.p.push(Math.round(x * 10) / 10, Math.round(y * 10) / 10, Math.round(p * 100) / 100);
+  if (!a.ink) return;
+  if (Math.hypot(x - a.last[0], y - a.last[1]) < 0.3) return;
   a.last = [x, y];
-  const ctx = liveCtx(a.pv);
-  const k = s.p.length / 3;
-  if (s.t === 'hl') { clearLive(a.pv); drawStroke(ctx, s, a.pv.scale, isDarkPaper(a.pv.page.paper)); }
-  else drawStroke(ctx, { t: s.t, c: s.c, w: s.w, p: s.p.slice(Math.max(0, (k - 3) * 3)) }, a.pv.scale, isDarkPaper(a.pv.page.paper));
+  inkEvent(a, 0, x, y, pressure(e), e.shiftKey);
 }
 
-function end(a, cancelled) {
+function end(a, cancelled, e) {
   const pv = a.pv;
   if (a.tool === 'eraser') {
     if (a.erased) { pushSnap(a.snap); changed(); }
@@ -1527,13 +1716,55 @@ function end(a, cancelled) {
     selectInLasso(pv, a.pts);
     return;
   }
+  if (!a.ink) return;
+  if (a.frame) { cancelAnimationFrame(a.frame); a.frame = 0; }
+  if (cancelled && a.tool === 'brush') { a.ink.event(3, 0, 0, 0, false); clearLive(pv); return; }
+  const [x, y] = e ? toPage(pv, e) : a.last;
+  const done = a.ink.event(1, x, y, e ? pressure(e) : 0.5, !!(e && e.shiftKey));
+  if (!done) {
+    // a shape that takes more taps: it waits for them (hovering shows where it goes)
+    shaping = { pv, ink: a.ink, hl: false };
+    drawPreview(pv, a.ink);
+    buildToolbar();
+    return;
+  }
+  const wasShaping = shaping && shaping.ink === a.ink;
+  if (wasShaping) { if (shaping.frame) cancelAnimationFrame(shaping.frame); shaping = null; }   // its last tap
+  keepInk(pv, a.ink, a.tool === 'brush' && prefs.rn.brush.style === 'marker');
+  if (wasShaping) buildToolbar();
+}
+
+// what a builder made goes on the page
+function keepInk(pv, k, hl) {
   clearLive(pv);
-  const stroke = a.tool === 'shape' ? makeShape(a) : a.stroke;
-  if (!stroke || (cancelled && stroke.p.length < 9)) return;
+  let made = [];
+  try { made = JSON.parse(k.result()); } catch (e) { /* */ }
+  k.free();
+  if (!made.length) return;
   pushUndo({ kind: 'page', idx: pageIdx(pv.page) });
-  pv.page.strokes.push(stroke);
-  if (stroke.t === 'hl') paintPage(pv); else drawStroke(pv.base.getContext('2d'), stroke, pv.scale, isDarkPaper(pv.page.paper));
+  const strokes = made.map((j) => rnStroke(j, hl));
+  pv.page.strokes.push(...strokes);
+  if (hl) paintPage(pv);
+  else for (const st of strokes) drawStroke(pv.base.getContext('2d'), st, pv.scale, isDarkPaper(pv.page.paper));
   changed();
+}
+
+// the shape in progress: finish it (Enter), or let it go (Escape)
+function finishShaping() {
+  if (!shaping) return;
+  const { pv, ink: k } = shaping;
+  shaping = null;
+  const done = k.event(4, 0, 0, 0.5, false);
+  if (done) keepInk(pv, k, false); else { k.free(); clearLive(pv); }
+  buildToolbar();
+}
+function cancelShaping() {
+  if (!shaping) return;
+  const { pv, ink: k } = shaping;
+  shaping = null;
+  k.free();
+  clearLive(pv);
+  buildToolbar();
 }
 
 // ---- shapes: kept as strokes (so the eraser and the lasso work on them)
@@ -1568,6 +1799,13 @@ function makeShape(a) {
 // ---- eraser: whole strokes, or only the part you go over
 
 function hitStroke(s, x, y, reach) {
+  if (s.t === 'rn') {
+    const b = s.b;
+    if (b && (x < b[0] - reach || x > b[2] + reach || y < b[1] - reach || y > b[3] + reach)) return false;
+    const p = strokePoints(s);
+    for (let i = 0; i < p.length; i += 2) { const dx = p[i] - x, dy = p[i + 1] - y; if (dx * dx + dy * dy < reach * reach) return true; }
+    return false;
+  }
   for (let i = 0; i < s.p.length; i += 3) {
     const dx = s.p[i] - x, dy = s.p[i + 1] - y;
     if (dx * dx + dy * dy < reach * reach) return true;
@@ -1592,6 +1830,10 @@ function densePoints(s, step) {
   return out;
 }
 function cutStroke(s, x, y, r) {
+  if (s.t === 'rn') {
+    if (!s.j.path) return [];             // shapes go whole, as in Rnote
+    try { return JSON.parse(ink.split(JSON.stringify(s.j), x, y, r)).map((j) => rnStroke(j, s.hl)); } catch (e) { return []; }
+  }
   const pts = densePoints(s, Math.max(1, r / 3));
   const pieces = [];
   let cur = [];
@@ -1622,8 +1864,8 @@ function eraseSpot(a, x, y, r) {
   const out = [];
   let changedAny = false;
   for (const s of page.strokes) {
-    if (prefs.eraseHlOnly && s.t !== 'hl') { out.push(s); continue; }
-    const reach = r + s.w / 2;
+    if (prefs.eraseHlOnly && s.t !== 'hl' && !s.hl) { out.push(s); continue; }
+    const reach = r + (s.t === 'rn' ? 0 : s.w / 2);
     if (!hitStroke(s, x, y, reach)) { out.push(s); continue; }
     changedAny = true;
     a.erased++;
@@ -1660,6 +1902,13 @@ function selectInLasso(pv, poly) {
   if (poly.length < 6) return;
   const strokes = new Set(), texts = new Set(), imgs = new Set();
   for (const s of pv.page.strokes) {
+    if (s.t === 'rn') {
+      const p = strokePoints(s);
+      let inside = 0;
+      for (let i = 0; i < p.length; i += 2) if (pointInPoly(p[i], p[i + 1], poly)) inside++;
+      if (p.length && inside > p.length / 4) strokes.add(s);
+      continue;
+    }
     let inside = 0; const n = s.p.length / 3;
     for (let i = 0; i < s.p.length; i += 3) if (pointInPoly(s.p[i], s.p[i + 1], poly)) inside++;
     if (inside > n / 2) strokes.add(s);
@@ -1677,7 +1926,8 @@ function selectThings(pv, strokes, texts, imgs) {
 }
 function selectionBounds() {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const s of selection.strokes) for (let i = 0; i < s.p.length; i += 3) {
+  for (const s of selection.strokes) if (s.t === 'rn') { x0 = Math.min(x0, s.b[0]); y0 = Math.min(y0, s.b[1]); x1 = Math.max(x1, s.b[2]); y1 = Math.max(y1, s.b[3]); }
+  for (const s of selection.strokes) if (s.t !== 'rn') for (let i = 0; i < s.p.length; i += 3) {
     x0 = Math.min(x0, s.p[i] - s.w); y0 = Math.min(y0, s.p[i + 1] - s.w); x1 = Math.max(x1, s.p[i] + s.w); y1 = Math.max(y1, s.p[i + 1] + s.w);
   }
   for (const t of selection.texts) { x0 = Math.min(x0, t.x - TEXT_PAD); y0 = Math.min(y0, t.y - TEXT_PAD); x1 = Math.max(x1, t.x + t.w + TEXT_PAD); y1 = Math.max(y1, t.y + textHeight(t) + TEXT_PAD); }
@@ -1721,6 +1971,10 @@ function drawTransformed(a, dx, dy, k) {
 function transformed(dx, dy, k, ox, oy) {
   const X = (x) => ox + (x - ox) * k + dx, Y = (y) => oy + (y - oy) * k + dy;
   const strokes = [...selection.strokes].map((s) => {
+    if (s.t === 'rn') {
+      // Rnote moves and scales its own strokes (widths stay as they are, as in Rnote)
+      try { return rnStroke(JSON.parse(ink.transform(JSON.stringify(s.j), dx, dy, k, ox, oy)), s.hl); } catch (e) { return s; }
+    }
     const p = s.p.slice();
     for (let i = 0; i < p.length; i += 3) { p[i] = Math.round(X(p[i]) * 10) / 10; p[i + 1] = Math.round(Y(p[i + 1]) * 10) / 10; }
     return Object.assign({}, s, { p, w: Math.max(0.5, s.w * k) });
@@ -1777,7 +2031,13 @@ $('selColor').addEventListener('click', async () => {
   if (!pick || !selection) return;
   pushUndo({ kind: 'page', idx: pageIdx(selection.pv.page) });
   replaceSelected({
-    strokes: [...selection.strokes].map((s) => Object.assign({}, s, { c: pick })),
+    strokes: [...selection.strokes].map((s) => {
+      if (s.t !== 'rn') return Object.assign({}, s, { c: pick });
+      const j = JSON.parse(JSON.stringify(s.j));
+      const st = j.style.smooth || j.style.rough || j.style.textured;
+      if (st) st.stroke_color = rgba(pick, st.stroke_color ? st.stroke_color.a : 1);
+      return rnStroke(j, s.hl);
+    }),
     texts: [...selection.texts].map((t) => Object.assign({}, t, { c: pick })),
     images: [...selection.images],
   });
