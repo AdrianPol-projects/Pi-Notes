@@ -20,7 +20,9 @@ import hashlib
 import hmac
 import json
 import os
+import io
 import re
+import zipfile
 import secrets
 import time
 from pathlib import Path
@@ -256,6 +258,20 @@ def inbox_dir():
     return DATA_DIR / "inbox"
 
 
+def office_kind(data):
+    """A Word document or an Excel workbook (both are zip files), by what is inside."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            names = z.namelist()
+    except (zipfile.BadZipFile, ValueError, OSError):
+        return ""
+    if "word/document.xml" in names:
+        return "docx"
+    if "xl/workbook.xml" in names:
+        return "xlsx"
+    return ""
+
+
 async def api_inbox_post(request):
     check_key(request)
     name = request.query.get("name", "")
@@ -276,14 +292,22 @@ async def api_inbox_post(request):
     if len(data) > MAX_ASSET_BYTES * 3:
         raise web.HTTPRequestEntityTooLarge(max_size=MAX_ASSET_BYTES * 3, actual_size=len(data))
     kind = "pdf" if data[:5] == b"%PDF-" else "image" if data[:3] == b"\xff\xd8\xff" or data[:8] == b"\x89PNG\r\n\x1a\n" or data[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1") else ""
-    if not kind and not ctype.startswith("image/"):
-        raise web.HTTPUnsupportedMediaType(text="Send a PDF or a picture")
-    kind = kind or "image"
+    if not kind and data[:4] == b"PK\x03\x04":
+        kind = office_kind(data)
+    low = name.lower()
+    if not kind and (low.endswith((".csv", ".tsv")) or "csv" in ctype or "tab-separated" in ctype):
+        kind = "csv"
+    if not kind and (low.endswith((".txt", ".md")) or ctype.startswith("text/plain") or ctype.startswith("text/markdown")):
+        kind = "text"
+    if not kind and ctype.startswith("image/"):
+        kind = "image"
+    if not kind:
+        raise web.HTTPUnsupportedMediaType(text="Send a PDF, a picture, a Word or Excel file, or a CSV")
     iid = "%013d-%s" % (int(time.time() * 1000), secrets.token_hex(4))
     d = inbox_dir()
     d.mkdir(parents=True, exist_ok=True)
     (d / (iid + ".bin")).write_bytes(data)
-    name = re.sub(r"[\x00-\x1f/\\]", "", name)[:120] or ("Shared PDF" if kind == "pdf" else "Shared picture")
+    name = re.sub(r"[\x00-\x1f/\\]", "", name)[:120] or {"pdf": "Shared PDF", "docx": "Shared document", "xlsx": "Shared spreadsheet", "csv": "Shared table", "text": "Shared text"}.get(kind, "Shared picture")
     write_json(d / (iid + ".json"), {"id": iid, "name": name, "kind": kind, "type": ctype, "size": len(data), "time": time.time()})
     return web.json_response({"ok": True, "id": iid, "message": "Sent to Pi Notes: it opens as a notebook at the next sync"})
 

@@ -4,7 +4,7 @@
 Authors): its pens, the stroke modeler, the Smooth, Rough and Textured styles, and its shapes. The only
 change: Rnote draws its previews with Cairo, which doesn't exist in the browser; here they go to a
 recorder (`rnote-compose/src/recorder.rs`), and its clock is `web-time`. `src/lib.rs` is the bridge the
-page uses (`Ink`, `render`, `bounds`, `points`, `split`, `transform`).
+page uses (`Ink`, `render`, `bounds`, `points`, `split`, `transform`, `make_shape`).
 
 Build (Rust, `rustup target add wasm32-unknown-unknown`, `cargo install wasm-bindgen-cli --version 0.2.130`):
 

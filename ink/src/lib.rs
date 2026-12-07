@@ -350,3 +350,58 @@ pub fn split(stroke: &str, x: f64, y: f64, r: f64) -> Result<String, JsValue> {
 
 #[allow(dead_code)]
 fn _merge(a: &Aabb, b: &Aabb) -> Aabb { a.merged(b) }
+
+// ---- shapes from handwriting ----------------------------------------------------------------------
+
+/// A shape made from numbers (the page recognises a held stroke and asks for the clean shape):
+/// "line" | "arrow": [x1, y1, x2, y2]; "rectangle": [cx, cy, half_w, half_h, angle];
+/// "ellipse": [cx, cy, rx, ry, angle]; "polygon" | "polyline": [x0, y0, x1, y1, ...].
+/// Returns {"shape": Shape, "style": Style}.
+#[wasm_bindgen]
+pub fn make_shape(kind: &str, p: Vec<f64>, style: &str) -> Result<String, JsValue> {
+    use parry2d_f64::glamx::DAffine2;
+    use parry2d_f64::shape::Cuboid;
+    use rnote_compose::shapes::{Arrow, Ellipse, Line, Polygon, Polyline, Rectangle};
+    let style: Style = serde_json::from_str(style).map_err(json_err)?;
+    let need = |n: usize| if p.len() < n { Err(JsValue::from_str("not enough numbers")) } else { Ok(()) };
+    let v = |i: usize| Vector2::new(p[i], p[i + 1]);
+    let shape = match kind {
+        "line" => {
+            need(4)?;
+            Shape::Line(Line::new(v(0), v(2)))
+        }
+        "arrow" => {
+            need(4)?;
+            Shape::Arrow(Arrow::new(v(0), v(2)))
+        }
+        "rectangle" => {
+            need(5)?;
+            Shape::Rectangle(Rectangle {
+                cuboid: Cuboid::new(Vector2::new(p[2].abs().max(0.5), p[3].abs().max(0.5))),
+                affine: DAffine2::from_angle_translation(p[4], v(0)),
+            })
+        }
+        "ellipse" => {
+            need(5)?;
+            Shape::Ellipse(Ellipse {
+                radii: Vector2::new(p[2].abs().max(0.5), p[3].abs().max(0.5)),
+                affine: DAffine2::from_angle_translation(p[4], v(0)),
+            })
+        }
+        "polygon" | "polyline" => {
+            need(6)?;
+            let rest: Vec<Vector2> = (1..p.len() / 2).map(|i| v(i * 2)).collect();
+            if kind == "polygon" {
+                let mut g = Polygon::new(v(0));
+                g.extend(rest);
+                Shape::Polygon(g)
+            } else {
+                let mut g = Polyline::new(v(0));
+                g.extend(rest);
+                Shape::Polyline(g)
+            }
+        }
+        _ => return Err(JsValue::from_str("unknown shape")),
+    };
+    Ok(serde_json::json!({ "shape": shape, "style": style }).to_string())
+}
