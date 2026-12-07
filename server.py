@@ -288,6 +288,29 @@ async def api_inbox_post(request):
     return web.json_response({"ok": True, "id": iid, "message": "Sent to Pi Notes: it opens as a notebook at the next sync"})
 
 
+# ---- folders: one list for every device ({ rev, folders: [{ id, name, created }] }). A save names the
+# revision it was based on; if another device saved in between, the app merges and tries again.
+
+async def api_folders_get(request):
+    check_key(request)
+    return web.json_response(read_json(DATA_DIR / "folders.json") or {"rev": 0, "folders": []})
+
+
+async def api_folders_put(request):
+    check_key(request)
+    body = await request.json()
+    path = DATA_DIR / "folders.json"
+    current = read_json(path) or {"rev": 0, "folders": []}
+    if int(body.get("baseRev", 0)) != current["rev"]:
+        return web.json_response(current, status=409)
+    folders = body.get("folders")
+    if not isinstance(folders, list) or len(folders) > 500:
+        raise web.HTTPBadRequest(text="Bad folders")
+    data = {"rev": current["rev"] + 1, "folders": folders}
+    write_json(path, data)
+    return web.json_response(data)
+
+
 async def api_inbox_list(request):
     check_key(request)
     items = []
@@ -361,6 +384,8 @@ def make_app():
     app.router.add_get("/api/assets/{hash}", api_asset_get, allow_head=False)
     app.router.add_route("HEAD", "/api/assets/{hash}", api_asset_head)
     app.router.add_put("/api/assets/{hash}", api_asset_put)
+    app.router.add_get("/api/folders", api_folders_get)
+    app.router.add_put("/api/folders", api_folders_put)
     app.router.add_post("/api/inbox", api_inbox_post)
     app.router.add_get("/api/inbox", api_inbox_list)
     app.router.add_post("/api/inbox/{id}/take", api_inbox_take)

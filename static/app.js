@@ -179,6 +179,42 @@ function fixPage(p) {             // notebooks from older versions
   return p;
 }
 
+// ---- folders: { rev (on the Pi), list: [{ id, name, created }], dirty, gone: [ids deleted here] }
+
+const FOLDERS_STORE = 'pinotes.folders';
+const folders = Object.assign({ rev: 0, list: [], dirty: false, gone: [] }, safeJSON(localStorage.getItem(FOLDERS_STORE)) || {});
+function saveFolders() { try { localStorage.setItem(FOLDERS_STORE, JSON.stringify(folders)); } catch (e) { /* */ } }
+const folderById = (id) => folders.list.find((f) => f.id === id);
+const folderName = (id) => (folderById(id) || {}).name || '';
+function foldersChanged() { folders.dirty = true; saveFolders(); scheduleSync(800); }
+async function syncFolders() {
+  if (folders.dirty) {
+    const sent = JSON.stringify(folders.list);
+    const done = () => { if (JSON.stringify(folders.list) === sent) { folders.dirty = false; folders.gone = []; } else scheduleSync(300); };
+    try {
+      const r = await api('PUT', 'api/folders', { baseRev: folders.rev, folders: folders.list });
+      folders.rev = r.rev; done();
+    } catch (e) {
+      if (!e.conflict) throw e;
+      // another device changed them: theirs, plus the ones made here, minus the ones deleted here
+      const theirs = await api('GET', 'api/folders');
+      const ids = new Set(theirs.folders.map((f) => f.id));
+      const mine = folders.list.filter((f) => !ids.has(f.id));
+      const local = new Map(folders.list.map((f) => [f.id, f]));
+      const merged = theirs.folders.filter((f) => !folders.gone.includes(f.id)).map((f) => local.get(f.id) || f).concat(mine);
+      const added = folders.list.filter((f) => !merged.some((m) => m.id === f.id));   // made while this ran
+      const r = await api('PUT', 'api/folders', { baseRev: theirs.rev, folders: merged });
+      folders.list = merged.concat(added); folders.rev = r.rev;
+      if (added.length) scheduleSync(300); else { folders.dirty = false; folders.gone = []; }
+    }
+    saveFolders();
+    return true;
+  }
+  const r = await api('GET', 'api/folders');
+  if (r.rev !== folders.rev && !folders.dirty) { folders.list = r.folders; folders.rev = r.rev; saveFolders(); return true; }
+  return false;
+}
+
 // ---- sync with the Pi --------------------------------------------------------------------------
 
 const sync = {
@@ -226,9 +262,9 @@ async function runSync() {
   sync.setState('busy', 'Syncing…');
   try {
     await flushSave();
+    let changedShelf = await syncFolders();
     const { notebooks: remote } = await api('GET', 'api/notebooks');
     const local = new Map((await dbAll()).map((r) => [r.id, r]));
-    let changedShelf = false;
     for (const s of remote) {
       const rec = local.get(s.id);
       if (s.deleted) {
@@ -283,30 +319,81 @@ async function runSync() {
   }
 }
 
-// files sent from the share sheet (the "Pi Notes" Shortcut): each becomes a notebook here. The Pi
-// hands each file to one device only, so two iPads never both import it.
+// files sent from the share sheet (the "Pi Notes" Shortcut): waiting on the Pi until you say what they
+// become here: a new notebook (in a folder), pages added to a notebook, later, or nothing. The Pi hands
+// each file to one device only, so two iPads never both import it.
+const inbox = { items: [], asked: new Set(), open: false };
+
 async function takeInbox() {
   const { items } = await api('GET', 'api/inbox');
-  let made = 0;
-  for (const it of items) {
-    const res = await fetch('api/inbox/' + it.id + '/take', { method: 'POST', headers: { Authorization: 'Bearer ' + getKey() } });
-    if (!res.ok) continue;                     // another device took it
-    const buf = await res.arrayBuffer();
-    const type = it.kind === 'pdf' ? 'application/pdf' : (blobType(buf) !== 'application/octet-stream' ? blobType(buf) : (it.type || 'image/jpeg'));
-    const name = it.name || (it.kind === 'pdf' ? 'Shared PDF' : 'Shared picture');
-    const file = new File([buf], name.includes('.') ? name : name + (it.kind === 'pdf' ? '.pdf' : '.jpg'), { type });
-    const pages = await pagesFromFiles([file]);
-    if (!pages.length) continue;
-    const nb = newNotebook(name.replace(/\.[^.]+$/, ''), 'blank', 'white', CLOTHS.Slate);
-    nb.pages = pages;
-    nb.coverStyle = 'page';
-    nb.created = nb.updated = Math.round(it.time * 1000) || now();
+  inbox.items = items;
+  askInbox();
+  return false;
+}
+
+async function askInbox() {
+  if (inbox.open || document.visibilityState !== 'visible' || document.querySelector('.modalBack') || editing) return;
+  const it = inbox.items.find((x) => !inbox.asked.has(x.id));
+  if (!it) return;
+  inbox.open = true;
+  inbox.asked.add(it.id);
+  try { await inboxPrompt(it); } finally { inbox.open = false; }
+  setTimeout(askInbox, 300);
+}
+
+async function inboxPrompt(it) {
+  const name = (it.name || (it.kind === 'pdf' ? 'Shared PDF' : 'Shared picture')).replace(/\.[^.]+$/, '');
+  const recs = (await dbAll()).filter((r) => !r.deleted).sort((a, b) => (b.nb.updated || 0) - (a.nb.updated || 0));
+  let folder = prefs.folder && folderById(prefs.folder) ? prefs.folder : '';
+  const title = el('input', { value: name, 'aria-label': 'Title' });
+  const folderChoice = choiceRow([['', 'No folder']].concat(folders.list.map((f) => [f.id, f.name])), folder, (v) => { folder = v; });
+  const r = await modal('“' + name + '” arrived', (b, close) => b.append(
+    el('p', { class: 'small' }, (it.kind === 'pdf' ? 'A PDF' : 'A picture') + ' from the share sheet, ' + new Date(it.time * 1000).toLocaleString() + '.'),
+    el('label', {}, 'As a new notebook', title), el('label', {}, 'In the folder', folderChoice),
+    buttonsRow(button('Create the notebook', () => close({ to: 'new' }), 'primary')),
+    recs.length ? el('label', {}, 'Or add its pages at the end of', el('div', { class: 'list pick' },
+      ...recs.slice(0, 30).map((rec) => button(el('span', {}, el('b', {}, rec.nb.title || 'Notebook'),
+        el('span', { class: 'meta' }, '  ' + [folderName(rec.nb.folder), rec.nb.pages.length + ' pages'].filter(Boolean).join(' · '))), () => close({ to: rec.id }))))) : null,
+    buttonsRow(button('Throw it away', () => close({ to: 'bin' }), 'danger'), button('Later', () => close(null)))));
+  if (!r) return;
+  const res = await fetch('api/inbox/' + it.id + '/take', { method: 'POST', headers: { Authorization: 'Bearer ' + getKey() } }).catch(() => null);
+  if (!res || !res.ok) { toast('It was already taken on another device'); return; }
+  inbox.items = inbox.items.filter((x) => x.id !== it.id);
+  if (r.to === 'bin') { toast('Thrown away'); return; }
+  const buf = await res.arrayBuffer();
+  const type = it.kind === 'pdf' ? 'application/pdf' : (blobType(buf) !== 'application/octet-stream' ? blobType(buf) : (it.type || 'image/jpeg'));
+  const file = new File([buf], name + (it.kind === 'pdf' ? '.pdf' : '.jpg'), { type });
+  const pages = await pagesFromFiles([file]);
+  if (!pages.length) return;
+  if (r.to === 'new') {
+    const nb = newNotebook(title.value.trim() || name, 'blank', 'white', CLOTHS.Slate);
+    nb.pages = pages; nb.coverStyle = 'page'; nb.folder = folder || undefined;
     await dbPut({ id: nb.id, nb, rev: 0, dirty: true, deleted: false, updated: nb.updated });
-    made++;
-    toast('“' + nb.title + '” arrived from the share sheet', 5000);
+    scheduleSync(500);
+    openNotebook(nb.id);
+  } else await addPagesTo(r.to, pages);
+}
+
+// pages at the end of a notebook (the open one too), then open it there
+async function addPagesTo(id, pages) {
+  if (current && current.id === id) {
+    commitText();
+    pushUndo({ kind: 'pages' });
+    const at = current.pages.length;
+    current.pages.push(...pages);
+    changed(); buildPages();
+    pageViews[at].div.scrollIntoView({ block: 'start' });
+  } else {
+    const rec = await dbGet(id);
+    if (!rec) return;
+    const at = rec.nb.pages.length;
+    rec.nb.pages.push(...pages);
+    await touchRecord(rec);
+    if (current) closeEditor();
+    await openNotebook(id);
+    if (pageViews[at]) pageViews[at].div.scrollIntoView({ block: 'start' });
   }
-  if (made) scheduleSync(500);
-  return made > 0;
+  toast(pages.length + (pages.length === 1 ? ' page' : ' pages') + ' added at the end');
 }
 
 // another device saved the notebook too: theirs stays, this device's becomes a copy
@@ -339,7 +426,7 @@ function deviceName() {
 window.addEventListener('online', () => scheduleSync(300));
 window.addEventListener('offline', () => sync.setState('offline', 'Offline · saved here'));
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') scheduleSync(300);
+  if (document.visibilityState === 'visible') { inbox.asked.clear(); scheduleSync(300); }
   else { commitText(); flushSave().then(() => runSync()); }
 });
 setInterval(() => { if (document.visibilityState === 'visible') runSync(); }, 30000);
@@ -453,9 +540,17 @@ async function openLibrary() {
   sync.setState(sync.state, sync.text);
 }
 
+let shelfRender = 0;
 async function renderShelf() {
   const q = $('search').value.trim().toLowerCase();
-  const recs = (await dbAll()).filter((r) => !r.deleted && (!q || (r.nb.title || '').toLowerCase().includes(q)));
+  const ticket = ++shelfRender;
+  const all = (await dbAll()).filter((r) => !r.deleted);
+  if (ticket !== shelfRender) return;          // a newer redraw is on its way
+  if (prefs.folder && prefs.folder !== 'none' && !folderById(prefs.folder)) prefs.folder = '';
+  renderFolders(all);
+  const inFolder = (r) => !prefs.folder || (prefs.folder === 'none' ? !folderById(r.nb.folder) : r.nb.folder === prefs.folder);
+  const recs = all.filter((r) => (q ? true : inFolder(r)) && (!q || (r.nb.title || '').toLowerCase().includes(q)));
+  $('shelfTitle').textContent = q ? 'Found' : !prefs.folder ? 'All notebooks' : prefs.folder === 'none' ? 'No folder' : folderName(prefs.folder);
   recs.sort((a, b) => (b.nb.updated || 0) - (a.nb.updated || 0));
   const shelf = $('shelf');
   shelf.innerHTML = '';
@@ -465,6 +560,78 @@ async function renderShelf() {
     nb.pages.forEach(fixPage);
     shelf.append(bookCard(r));
   }
+}
+
+// the folders: all, each folder, the ones in none; + to make one; ⋯ to rename or delete
+function renderFolders(all) {
+  const box = $('folders');
+  box.innerHTML = '';
+  const count = (fn) => all.filter(fn).length;
+  const row = (id, label, n, menu) => {
+    const b = button(el('span', { class: 'fname' }, label), () => { prefs.folder = id; savePrefs(); renderShelf(); },
+      'folder' + ((prefs.folder || '') === id ? ' chosen' : ''));
+    b.append(el('span', { class: 'fcount' }, String(n)));
+    if (menu) {
+      const m = el('span', { class: 'fmenu', role: 'button', 'aria-label': 'Folder options', tabindex: '0' }, '⋯');
+      m.addEventListener('click', (e) => { e.stopPropagation(); folderMenu(id); });
+      b.append(m);
+    }
+    box.append(b);
+  };
+  row('', 'All notebooks', all.length);
+  for (const f of folders.list.slice().sort((a, b) => a.name.localeCompare(b.name))) row(f.id, f.name, count((r) => r.nb.folder === f.id), true);
+  const loose = count((r) => !folderById(r.nb.folder));
+  if (folders.list.length && loose) row('none', 'No folder', loose);
+  box.append(button('+ New folder', () => newFolder(), 'folder add'));
+}
+
+async function newFolder(thenMove) {
+  const name = el('input', { placeholder: 'Folder name', 'aria-label': 'Folder name' });
+  const r = await modal('New folder', (b, close) => b.append(name,
+    buttonsRow(button('Cancel', () => close(null)), button('Create', () => close('ok'), 'primary'))));
+  if (r !== 'ok' || !name.value.trim()) return null;
+  const f = { id: uid(), name: name.value.trim().slice(0, 60), created: now() };
+  folders.list.push(f);
+  foldersChanged();
+  if (!thenMove) { prefs.folder = f.id; savePrefs(); }
+  renderShelf();
+  return f.id;
+}
+
+async function folderMenu(id) {
+  const f = folderById(id);
+  if (!f) return;
+  const r = await modal(f.name, (b, close) => b.append(el('div', { class: 'list' },
+    button('Rename', () => close('rename')), button('Delete the folder…', () => close('delete'), 'danger')),
+  buttonsRow(button('Close', () => close(null)))));
+  if (r === 'rename') {
+    const name = el('input', { value: f.name });
+    if (await modal('Rename the folder', (b, close) => b.append(name, buttonsRow(button('Cancel', () => close(null)), button('Save', () => close('ok'), 'primary')))) === 'ok' && name.value.trim()) {
+      f.name = name.value.trim().slice(0, 60); foldersChanged();
+    }
+  } else if (r === 'delete') {
+    if (await confirmBox('Delete “' + f.name + '”?', 'Its notebooks stay: they go to “No folder”.', 'Delete', true)) {
+      folders.list = folders.list.filter((x) => x.id !== id);
+      folders.gone.push(id);
+      for (const rec of await dbAll()) if (rec.nb.folder === id) { delete rec.nb.folder; await touchRecord(rec); }
+      if (prefs.folder === id) { prefs.folder = ''; savePrefs(); }
+      foldersChanged();
+    }
+  }
+  renderShelf();
+}
+
+async function moveToFolder(rec) {
+  let pick = await modal('Move “' + rec.nb.title + '” to', (b, close) => b.append(el('div', { class: 'list' },
+    button('No folder', () => close({ id: '' })),
+    ...folders.list.map((f) => button(f.name + (rec.nb.folder === f.id ? '  ✓' : ''), () => close({ id: f.id }))),
+    button('+ New folder…', () => close({ make: true }))),
+  buttonsRow(button('Cancel', () => close(null)))));
+  if (!pick) return;
+  if (pick.make) { const id = await newFolder(true); if (!id) return; pick = { id }; }
+  if (pick.id) rec.nb.folder = pick.id; else delete rec.nb.folder;
+  await touchRecord(rec);
+  toast('Moved to ' + (pick.id ? '“' + folderName(pick.id) + '”' : 'no folder'));
 }
 
 const monthOf = (t) => new Date(t || now()).toLocaleDateString([], { month: 'long', year: 'numeric' });
@@ -518,6 +685,7 @@ $('newNotebook').addEventListener('click', async () => {
     buttonsRow(button('Cancel', () => close(null)), button('Create', () => close('ok'), 'primary'))));
   if (r !== 'ok') return;
   const nb = newNotebook(title.value.trim() || 'Notebook', template, paper, cover);
+  if (folderById(prefs.folder)) nb.folder = prefs.folder;
   await dbPut({ id: nb.id, nb, rev: 0, dirty: true, deleted: false, updated: nb.updated });
   scheduleSync();
   openNotebook(nb.id);
@@ -531,6 +699,7 @@ $('importBtn').addEventListener('click', async () => {
   const nb = newNotebook(files[0].name.replace(/\.[^.]+$/, '') || 'Imported', 'blank', 'white', CLOTHS.Slate);
   nb.pages = pages;
   nb.coverStyle = 'page';
+  if (folderById(prefs.folder)) nb.folder = prefs.folder;
   await dbPut({ id: nb.id, nb, rev: 0, dirty: true, deleted: false, updated: nb.updated });
   scheduleSync();
   openNotebook(nb.id);
@@ -539,7 +708,7 @@ $('importBtn').addEventListener('click', async () => {
 async function notebookMenu(rec) {
   const r = await modal(rec.nb.title, (b, close) => b.append(
     el('div', { class: 'list' },
-      button('Rename', () => close('rename')), button('Cover…', () => close('cover')), button('Duplicate', () => close('dup')),
+      button('Rename', () => close('rename')), button('Move to folder…', () => close('move')), button('Cover…', () => close('cover')), button('Duplicate', () => close('dup')),
       button('Export as PDF', () => close('pdf')), button('Export pages as pictures', () => close('png')),
       button('Delete…', () => close('delete'), 'danger')),
     buttonsRow(button('Close', () => close(null)))));
@@ -548,6 +717,8 @@ async function notebookMenu(rec) {
     if (await modal('Rename', (b, close) => b.append(t, buttonsRow(button('Cancel', () => close(null)), button('Save', () => close('ok'), 'primary')))) === 'ok') {
       rec.nb.title = t.value.trim() || rec.nb.title; await touchRecord(rec);
     }
+  } else if (r === 'move') {
+    await moveToFolder(rec);
   } else if (r === 'cover') {
     let cloth = clothOf(rec.nb), style = rec.nb.coverStyle || 'cloth';
     if (await modal('Cover', (b, close) => b.append(
@@ -957,6 +1128,7 @@ async function openNotebook(id) {
 }
 
 function closeEditor(deleted) {
+  setTimeout(askInbox, 500);
   commitText();
   flushSave();
   clearSelection();
@@ -1872,5 +2044,6 @@ if (document.fonts) {
   const recs = await dbAll().catch(() => []);
   if (!getKey() && !recs.length) show('keyView');
   else openLibrary();
+  window.addEventListener('focus', () => setTimeout(askInbox, 300));
   if (getKey()) scheduleSync(200); else sync.setState('nokey', 'Not linked to the Pi');
 })();

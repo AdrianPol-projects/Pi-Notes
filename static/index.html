@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=20261207c">
+<link rel="stylesheet" href="style.css?v=20261207d">
 </head>
 <body>
 
@@ -50,8 +50,14 @@
     <button id="importBtn" title="A new notebook from a PDF or pictures">Import PDF or pictures</button>
     <button id="newNotebook" class="primary">New notebook</button>
   </div>
-  <div id="shelf" class="shelf"></div>
-  <p id="emptyShelf" class="empty" hidden>No notebooks yet. Make one with <b>+ New notebook</b>.</p>
+  <div class="libraryBody">
+    <nav id="folders" class="folders" aria-label="Folders"></nav>
+    <div class="shelfCol">
+      <h2 id="shelfTitle" class="shelfTitle">All notebooks</h2>
+      <div id="shelf" class="shelf"></div>
+      <p id="emptyShelf" class="empty" hidden>No notebooks here yet. Make one with <b>New notebook</b>.</p>
+    </div>
+  </div>
 </section>
 
 <!-- a notebook -->
@@ -104,6 +110,6 @@
 
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="app.js?v=20261207c"></script>
+<script src="app.js?v=20261207d"></script>
 </body>
 </html>
