@@ -58,7 +58,7 @@ const SHAPES = { line: '╱ Line', arrow: '→ Arrow', rect: '▭ Box', ellipse:
 
 // ---- Rnote's stroke engine (rnote-compose, GPL-3.0-or-later, by The Rnote Authors), built for the
 // browser as WebAssembly (ink/, see ../ink): the pens build and draw strokes the way Rnote does.
-const INK_VERSION = '20261208d';
+const INK_VERSION = '20261208e';
 let ink = null;
 const inkReady = import('./ink/pinotes_ink.js?v=' + INK_VERSION).then(async (m) => {
   await m.default({ module_or_path: 'ink/pinotes_ink_bg.wasm?v=' + INK_VERSION });
@@ -149,6 +149,34 @@ function drawOps(ctx, ops, scale, dark) {
   }
   ctx.restore();
 }
+// the box around some strokes (null when one of them has none: everything is drawn again)
+function unionBox(list) {
+  let b = null;
+  for (const s of list) {
+    const x = strokeBox(s);
+    if (!x) return null;
+    b = b ? [Math.min(b[0], x[0]), Math.min(b[1], x[1]), Math.max(b[2], x[2]), Math.max(b[3], x[3])] : x.slice();
+  }
+  return b;
+}
+// a stroke's box in page units (null: not known, so it is always drawn)
+const boxCache = new WeakMap();
+function strokeBox(s) {
+  if (s.t === 'rn') return s.b && (s.b[2] > s.b[0] || s.b[3] > s.b[1]) ? s.b : null;
+  let b = boxCache.get(s);
+  if (b === undefined) {
+    b = null;
+    const p = s.p;
+    if (p && p.length >= 3) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let i = 0; i < p.length; i += 3) { const x = p[i], y = p[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      const r = (s.w || 1) * 1.5 + 2;
+      b = [x0 - r, y0 - r, x1 + r, y1 + r];
+    }
+    boxCache.set(s, b);
+  }
+  return b;
+}
 const rnPoints = new WeakMap();     // stroke -> points along it (hitting it)
 function strokePoints(s) {
   if (s.t !== 'rn') return null;
@@ -174,20 +202,27 @@ for (const k of ['shape', 'text']) if (!prefs.colors[k]) prefs.colors[k] = INKS[
 prefs.rn = Object.assign({}, prefs.rn);
 prefs.rn.brush = Object.assign({ style: 'solid', builder: 'modeled', curve: 'linear', color: '#000000', markerColor: '#f6d32d', density: 5,
   width: { solid: 2.5, marker: 12, textured: 6 } }, prefs.rn.brush);
-prefs.rn.shaper = Object.assign({ shape: 'rectangle', style: 'smooth', width: 2, color: '#000000', fill: null, fillStyle: 'hachure', line: 'solid',
+const shaperNew = !prefs.rn.shaper;
+prefs.rn.shaper = Object.assign({ shape: 'rectangle', style: 'smooth', width: 3, color: '#000000', fill: null, fillStyle: 'hachure', line: 'solid',
   constraints: false, ratios: ['horizontal', 'vertical', 'one_to_one'] }, prefs.rn.shaper);
 prefs.rn.palette = prefs.rn.palette || 'stroke';
 prefs.rn.shaper.opacity = prefs.rn.shaper.opacity == null ? 1 : prefs.rn.shaper.opacity;
 // pens: saved slots (name, style, colour, width, opacity, pressure curve, smoothing)
 const DEFAULT_PENS = [
-  { name: 'Pen', style: 'solid', color: '#1b2230', width: 2.5, opacity: 1, curve: 'linear', builder: 'modeled' },
-  { name: 'Fineliner', style: 'solid', color: '#2747b8', width: 1.3, opacity: 1, curve: 'const', builder: 'modeled' },
-  { name: 'Red pen', style: 'solid', color: '#c9452f', width: 2.5, opacity: 1, curve: 'linear', builder: 'modeled' },
-  { name: 'Pencil', style: 'textured', color: '#4a4f5c', width: 3, opacity: 0.85, curve: 'linear', builder: 'modeled', density: 7 },
+  { name: 'Pen', style: 'solid', color: '#1b2230', width: 3.5, opacity: 1, curve: 'linear', builder: 'modeled' },
+  { name: 'Fineliner', style: 'solid', color: '#2747b8', width: 2.3, opacity: 1, curve: 'const', builder: 'modeled' },
+  { name: 'Red pen', style: 'solid', color: '#c9452f', width: 3.5, opacity: 1, curve: 'linear', builder: 'modeled' },
+  { name: 'Pencil', style: 'textured', color: '#4a4f5c', width: 4, opacity: 0.85, curve: 'linear', builder: 'modeled', density: 7 },
   { name: 'Marker', style: 'marker', color: '#f6d32d', width: 14, opacity: 0.45, curve: 'const', builder: 'modeled' },
   { name: 'Green marker', style: 'marker', color: '#8ff0a4', width: 14, opacity: 0.45, curve: 'const', builder: 'modeled' },
 ];
-if (!Array.isArray(prefs.pens) || !prefs.pens.length) prefs.pens = DEFAULT_PENS.map((p) => Object.assign({ id: uid() }, p));
+if (!Array.isArray(prefs.pens) || !prefs.pens.length) { prefs.pens = DEFAULT_PENS.map((p) => Object.assign({ id: uid() }, p)); prefs.thicker = 1; }
+// the lines were too thin: pens and shapes saved before got one unit thicker (once; markers stay)
+if (!prefs.thicker) {
+  for (const p of prefs.pens) if (p.style !== 'marker' && typeof p.width === 'number') p.width = Math.round((p.width + 1) * 10) / 10;
+  if (!shaperNew && typeof prefs.rn.shaper.width === 'number') prefs.rn.shaper.width += 1;
+  prefs.thicker = 1;
+}
 prefs.pen = Math.min(prefs.pen || 0, prefs.pens.length - 1);
 const curPen = () => prefs.pens[prefs.pen] || prefs.pens[0];
 // the tools of before: Rnote's pens
@@ -394,8 +429,12 @@ async function api(method, path, body, raw) {
 
 function scheduleSync(ms) {
   clearTimeout(sync.timer);
-  sync.timer = setTimeout(runSync, ms == null ? 2500 : ms);
+  sync.timer = setTimeout(idleSync, ms == null ? 2500 : ms);
 }
+// saving and syncing wait while the pen is moving (they take the page's time: the next stroke would lag)
+let lastInk = 0;
+const writingNow = () => !!activePointer || performance.now() - lastInk < 900;
+function idleSync() { if (writingNow()) { sync.timer = setTimeout(idleSync, 1200); return; } runSync(); }
 
 async function uploadAssets(nb) {
   const hs = new Set();
@@ -1302,8 +1341,11 @@ async function signOut() {
 
 // ---- drawing pages -------------------------------------------------------------------------------
 
-function drawBackground(ctx, template, paper, scale, pageH) {
+function drawBackground(ctx, template, paper, scale, pageH, view) {
   const w = W * scale, h = (pageH || H) * scale, u = scale;
+  const vx0 = view ? view[0] * u - 60 * u : -Infinity, vx1 = view ? view[2] * u + 60 * u : Infinity;
+  const vy0 = view ? view[1] * u - 60 * u : -Infinity, vy1 = view ? view[3] * u + 60 * u : Infinity;
+  const near = (x, y) => x >= vx0 && x <= vx1 && y >= vy0 && y <= vy1;
   const dark = isDarkPaper(paper);
   ctx.fillStyle = PAPERS[paper] || '#fff';
   ctx.fillRect(0, 0, w, h);
@@ -1314,7 +1356,7 @@ function drawBackground(ctx, template, paper, scale, pageH) {
   const hl = (y, c, wd) => { ctx.strokeStyle = c || line; ctx.lineWidth = wd || lw; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); };
   const vl = (x, c, wd, y0, y1) => { ctx.strokeStyle = c || line; ctx.lineWidth = wd || lw; ctx.beginPath(); ctx.moveTo(x, y0 || 0); ctx.lineTo(x, y1 || h); ctx.stroke(); };
   const grid = (step, c) => { for (let y = step; y < h; y += step) hl(y, c); for (let x = step; x < w; x += step) vl(x, c); };
-  const dots = (step, r) => { ctx.fillStyle = strong; for (let y = step; y < h; y += step) for (let x = step; x < w; x += step) { ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); } };
+  const dots = (step, r) => { ctx.fillStyle = strong; for (let y = step; y < h; y += step) { if (y < vy0 || y > vy1) continue; for (let x = step; x < w; x += step) { if (!near(x, y)) continue; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); } } };
   const label = (text, x, y, size) => { ctx.fillStyle = strong; ctx.font = (size * u) + 'px -apple-system, sans-serif'; ctx.textBaseline = 'top'; ctx.fillText(text, x, y); };
   const ruled = (step, top, margin) => { for (let y = top * u; y < h - 30 * u; y += step * u) hl(y); if (margin) vl(margin * u, red); };
   switch (template) {
@@ -1346,13 +1388,14 @@ function drawBackground(ctx, template, paper, scale, pageH) {
     case 'iso': {
       ctx.fillStyle = strong;
       const sx = 40 * u, sy = sx * Math.sqrt(3) / 2;
-      for (let y = sy, row = 0; y < h; y += sy, row++) for (let x = (row % 2 ? sx / 2 : 0) + sx / 2; x < w; x += sx) { ctx.beginPath(); ctx.arc(x, y, Math.max(0.8, 2 * u), 0, 7); ctx.fill(); }
+      for (let y = sy, row = 0; y < h; y += sy, row++) for (let x = (row % 2 ? sx / 2 : 0) + sx / 2; x < w; x += sx) { if (!near(x, y)) continue; ctx.beginPath(); ctx.arc(x, y, Math.max(0.8, 2 * u), 0, 7); ctx.fill(); }
       break;
     }
     case 'hex': {
       ctx.strokeStyle = line; ctx.lineWidth = lw;
       const r = 30 * u, hx = r * Math.sqrt(3);
       for (let y = 0, row = 0; y < h + r; y += r * 1.5, row++) for (let x = row % 2 ? hx / 2 : 0; x < w + hx; x += hx) {
+        if (!near(x, y)) continue;
         ctx.beginPath();
         for (let k = 0; k < 6; k++) { const a = Math.PI / 6 + k * Math.PI / 3; ctx[k ? 'lineTo' : 'moveTo'](x + r * Math.cos(a), y + r * Math.sin(a)); }
         ctx.closePath(); ctx.stroke();
@@ -1689,16 +1732,20 @@ function drawText(ctx, t, scale, dark) {
   ctx.restore();
 }
 
-function renderPage(ctx, page, scale, skip, onAsset) {
+// view: only what is in this part of the page (page units: x0, y0, x1, y1) gets drawn
+function renderPage(ctx, page, scale, skip, onAsset, view) {
   const dark = isDarkPaper(page.paper);
   const pageH = ph(page);
-  drawBackground(ctx, page.template, page.paper, scale, pageH);
+  const near = (x0, y0, x1, y1) => !view || (x1 >= view[0] && x0 <= view[2] && y1 >= view[1] && y0 <= view[3]);
+  const seen = (s) => { if (!view) return true; const b = strokeBox(s); return !b || near(b[0], b[1], b[2], b[3]); };
+  drawBackground(ctx, page.template, page.paper, scale, pageH, view);
   if (page.bg) {
     const img = assetImage(page.bg, onAsset);
     if (img) ctx.drawImage(img, 0, 0, W * scale, pageH * scale);
   }
   for (const im of page.images || []) {
     if (skip && skip.has(im)) continue;
+    if (!near(im.x, im.y, im.x + (im.w || W), im.y + (im.h || pageH))) continue;
     if (im.tb) { drawTable(ctx, im, scale, dark); continue; }
     const img = assetImage(im.a, onAsset);
     if (img) ctx.drawImage(img, im.x * scale, im.y * scale, im.w * scale, im.h * scale);
@@ -1706,9 +1753,13 @@ function renderPage(ctx, page, scale, skip, onAsset) {
   }
   // highlighter under the ink
   const under = (s) => s.t === 'hl' || s.hl;
-  for (const s of page.strokes) if (under(s) && !(skip && skip.has(s))) drawStroke(ctx, s, scale, dark);
-  for (const s of page.strokes) if (!under(s) && !(skip && skip.has(s))) drawStroke(ctx, s, scale, dark);
-  for (const t of page.texts) if (!(skip && skip.has(t))) drawText(ctx, t, scale, dark);
+  for (const s of page.strokes) if (under(s) && !(skip && skip.has(s)) && seen(s)) drawStroke(ctx, s, scale, dark);
+  for (const s of page.strokes) if (!under(s) && !(skip && skip.has(s)) && seen(s)) drawStroke(ctx, s, scale, dark);
+  for (const t of page.texts) {
+    if (skip && skip.has(t)) continue;
+    if (view && (t.x > view[2] + 40 || t.x + (t.w || W) < view[0] - 40 || t.y > view[3] + 40 || t.y + textHeight(t) < view[1] - 40)) continue;
+    drawText(ctx, t, scale, dark);
+  }
 }
 
 async function pageCanvas(page, width) {
@@ -1867,12 +1918,11 @@ async function pagesFromFiles(files) {
 
 let current = null;        // the open notebook
 let currentRev = 0;
-let pageViews = [];        // { page, div, base, live, scale, dirty, visible }
+let pageViews = [];        // { page, div, base, live, hit, scale, want, win, dirty } (see drawWindow)
 let undoStack = [], redoStack = [];
 let selection = null;      // { pv, strokes:Set, texts:Set, images:Set, box, el }
 let editing = null;        // the text box being written: { pv, t, orig, snap, box, ta }
 let saveTimer = 0, savePending = false;
-let observer = null;
 
 async function openNotebook(id) {
   const rec = await dbGet(id);
@@ -1897,6 +1947,7 @@ function closeEditor(deleted) {
   flushSave();
   clearSelection();
   current = null;
+  for (const pv of pageViews) releaseView(pv);
   pageViews = [];
   $('pages').innerHTML = '';
   openLibrary();
@@ -1924,8 +1975,12 @@ function changed() {
   current.updated = now();
   savePending = true;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(flushSave, 400);
+  saveTimer = setTimeout(idleSave, 800);
   scheduleSync(3000);
+}
+function idleSave() {
+  if (writingNow()) { clearTimeout(saveTimer); saveTimer = setTimeout(idleSave, 600); return; }
+  flushSave();
 }
 
 async function flushSave() {
@@ -2428,14 +2483,14 @@ function setZoom(z, focal, fromSlider) {
   commitText();
   const pagesEl = $('pages');
   const old = prefs.zoom;
-  z = Math.min(4, Math.max(0.25, z));
+  z = Math.min(8, Math.max(0.25, z));
   if (Math.abs(z - old) < 0.001) return;
   const r = pagesEl.getBoundingClientRect();
   const fx = focal ? focal[0] - r.left : pagesEl.clientWidth / 2, fy = focal ? focal[1] - r.top : pagesEl.clientHeight / 2;
   const cx = pagesEl.scrollLeft + fx, cy = pagesEl.scrollTop + fy;
   const w0 = pageViews.length ? pageViews[0].div.offsetWidth : 1;
   prefs.zoom = z; savePrefs();
-  layoutPages();
+  layoutPages(true);
   const k = (pageViews.length ? pageViews[0].div.offsetWidth : 1) / w0;
   pagesEl.scrollLeft = cx * k - fx;
   pagesEl.scrollTop = cy * k - fy;
@@ -2492,18 +2547,23 @@ $('pages').addEventListener('wheel', (e) => {
 
 // ---- pages
 
+// A page is drawn in tiles (squares of TILE pixels), and only the tiles on the screen and near it: a
+// whole page at 400% would need canvases of hundreds of megabytes, past what a browser gives (an iPad
+// then shows nothing), and redrawing it makes every change slow. Scrolling draws just the tiles that
+// come in; tiles far away are let go (their canvases are used again).
+
+const TILE = 512;              // device pixels
+const TILE_AHEAD = 0.35;       // tiles this much of the screen past its edges are drawn while nothing else happens
+const TILE_KEEP = 1;           // and tiles further than this many screens away are let go
+const TILE_MAX = 110;          // at most this many tiles kept (about 110 MB)
+const tilePool = [];
+let winFrame = 0, zoomTimer = 0, aheadFrame = 0, tileCount = 0;
+const pageDpr = () => Math.min(window.devicePixelRatio || 1, 3);
+
 function buildPages() {
   const pagesEl = $('pages');
+  for (const pv of pageViews) releaseView(pv);
   pagesEl.innerHTML = '';
-  if (observer) observer.disconnect();
-  observer = new IntersectionObserver((entries) => {
-    for (const e of entries) {
-      const pv = pageViews.find((v) => v.div === e.target);
-      if (!pv) continue;
-      pv.visible = e.isIntersecting;
-      if (pv.visible && pv.dirty) paintPage(pv);
-    }
-  }, { root: pagesEl, rootMargin: '600px 0px' });
   pageViews = current.pages.map((page, i) => makePageView(page, i));
   pagesEl.append(...pageViews.map((pv) => pv.div));
   pagesEl.append(button('+ Add page', () => addPage(current.pages.length), 'addPage'));
@@ -2512,40 +2572,188 @@ function buildPages() {
 
 function makePageView(page, i) {
   const div = el('div', { class: 'page' });
-  const base = el('canvas'), live = el('canvas', { class: 'live' });
-  div.append(base, live, el('span', { class: 'pageNo' }, String(i + 1)));
-  const pv = { page, div, base, live, scale: 1, dirty: true, visible: false };
+  const live = el('canvas', { class: 'live' }), hit = el('div', { class: 'hit' });
+  live.width = live.height = 0;
+  const sheet = el('div', { class: 'sheet' }, live);
+  div.append(sheet, hit, el('span', { class: 'pageNo' }, String(i + 1)));
+  const pv = { page, div, sheet, live, hit, tiles: new Map(), scale: 1, want: 1, cssW: 1, vis: null, liveKey: '', skip: null };
   attachInput(pv);
-  observer.observe(div);
   return pv;
 }
+function dropTile(pv, key) {
+  const t = pv.tiles.get(key);
+  if (!t) return;
+  pv.tiles.delete(key); tileCount--;
+  t.c.remove();
+  if (tilePool.length < 24) tilePool.push(t.c); else { t.c.width = 0; t.c.height = 0; }
+}
+function releaseView(pv) {
+  for (const k of [...pv.tiles.keys()]) dropTile(pv, k);
+  pv.live.width = 0; pv.live.height = 0; pv.liveKey = ''; pv.vis = null;
+}
 
-function layoutPages() {
+// sizes the pages; their drawing follows (right away, or once a zoom settles: until then it is stretched)
+function layoutPages(settleLater) {
   const avail = Math.min($('pages').clientWidth - 24, 1100);
   const cssW = Math.max(280, Math.round(avail * prefs.zoom));
-  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const dpr = pageDpr();
   for (const pv of pageViews) {
     const cssH = Math.round(cssW * ph(pv.page) / W);
     pv.div.style.width = cssW + 'px';
     pv.div.style.height = cssH + 'px';
-    pv.scale = cssW * dpr / W;
-    for (const c of [pv.base, pv.live]) { c.width = Math.round(cssW * dpr); c.height = Math.round(cssH * dpr); }
-    pv.dirty = true;
-    if (pv.visible) paintPage(pv);
+    pv.div.style.background = PAPERS[pv.page.paper] || '#fff';
+    pv.cssW = cssW;
+    pv.want = cssW * dpr / W;
+    for (const t of pv.tiles.values()) placeTile(pv, t);
+    if (pv.liveKey) placeLive(pv);
   }
   if (selection) showSelectionBox();
+  clearTimeout(zoomTimer); zoomTimer = 0;
+  if (settleLater) zoomTimer = setTimeout(settleZoom, 140);
+  else updateWindows();
 }
+function settleZoom() { clearTimeout(zoomTimer); zoomTimer = 0; updateWindows(); }
 window.addEventListener('resize', () => { if (current) { commitText(); layoutPages(); } });
+$('pages').addEventListener('scroll', () => scheduleWindows(), { passive: true });
+function scheduleWindows() { if (!winFrame) winFrame = requestAnimationFrame(() => { winFrame = 0; updateWindows(); }); }
 
-function paintPage(pv, skip) {
-  const ctx = pv.base.getContext('2d');
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  const hide = new Set(skip || []);
-  if (editing && editing.pv === pv) hide.add(editing.orig);
-  renderPage(ctx, pv.page, pv.scale, hide, () => repaint(pv));
-  pv.dirty = false;
+// CSS pixels for device pixels drawn at the tiles' scale (while a zoom settles, they stretch)
+const cssPer = (pv, t) => pv.want / (t ? t.scale : pv.scale) / pageDpr();
+function placeTile(pv, t) {
+  const k = cssPer(pv, t), z = TILE * k;
+  t.c.style.cssText = `left:${t.tx * z}px;top:${t.ty * z}px;width:${z}px;height:${z}px`;
 }
-function repaint(pv) { if (pv.visible) paintPage(pv); else pv.dirty = true; }
+
+// the part of a page on the screen (m: and this much of the screen around it), in device pixels at its new scale
+function pageArea(pv, r, vr, m) {
+  const k = pv.want * W / r.width / pv.want;   // page units per CSS pixel
+  const s = pv.want, pw = W * s, phh = ph(pv.page) * s;
+  const a = [Math.max(0, (vr.left - m * vr.width - r.left) * k * s), Math.max(0, (vr.top - m * vr.height - r.top) * k * s),
+    Math.min(pw, (vr.right + m * vr.width - r.left) * k * s), Math.min(phh, (vr.bottom + m * vr.height - r.top) * k * s)];
+  return a[2] > a[0] && a[3] > a[1] ? a : null;
+}
+function tilesIn(a, fn) {
+  if (!a) return;
+  for (let ty = Math.floor(a[1] / TILE); ty * TILE < a[3]; ty++) for (let tx = Math.floor(a[0] / TILE); tx * TILE < a[2]; tx++) fn(tx, ty);
+}
+
+// draws the tiles on the screen now; the ones near it a little later; lets go of the far ones
+function updateWindows() {
+  if (!current || !pageViews.length || zoomTimer) return;
+  const vr = $('pages').getBoundingClientRect();
+  if (!vr.width || !vr.height) return;
+  const writing = activePointer && activePointer.pv;
+  for (const pv of pageViews) {
+    const r = pv.div.getBoundingClientRect();
+    if (!r.width) continue;
+    if (r.bottom < vr.top - TILE_KEEP * vr.height || r.top > vr.bottom + TILE_KEEP * vr.height || r.right < vr.left - vr.width || r.left > vr.right + vr.width) {
+      if (pv.tiles.size && pv !== writing) releaseView(pv);
+      continue;
+    }
+    const vis = pageArea(pv, r, vr, 0);
+    pv.vis = vis;
+    if (pv === writing && pv.scale === pv.want) continue;
+    const rescale = pv.scale !== pv.want;
+    pv.scale = pv.want;
+    tilesIn(vis, (tx, ty) => ensureTile(pv, tx, ty));
+    if (rescale) for (const [k, t] of [...pv.tiles]) if (t.scale !== pv.scale) dropTile(pv, k);     // the old size, now covered
+    // far tiles go (and if there are too many, the furthest)
+    const keep = pageArea(pv, r, vr, TILE_KEEP);
+    for (const [k, t] of [...pv.tiles]) {
+      if (!keep || t.tx * TILE > keep[2] || (t.tx + 1) * TILE < keep[0] || t.ty * TILE > keep[3] || (t.ty + 1) * TILE < keep[1]) dropTile(pv, k);
+    }
+    if (pv.liveKey) liveCtx(pv);
+  }
+  if (tileCount > TILE_MAX) trimTiles(vr);
+  if (!aheadFrame) aheadFrame = requestAnimationFrame(drawAhead);
+}
+function trimTiles(vr) {
+  const all = [];
+  for (const pv of pageViews) {
+    if (!pv.tiles.size) continue;
+    const r = pv.div.getBoundingClientRect(), k = r.width / (W * pv.scale);
+    const cx = (vr.left + vr.right) / 2, cy = (vr.top + vr.bottom) / 2;
+    for (const [key, t] of pv.tiles) all.push([Math.hypot(r.left + (t.tx + 0.5) * TILE * k - cx, r.top + (t.ty + 0.5) * TILE * k - cy), pv, key]);
+  }
+  all.sort((a, b) => b[0] - a[0]);
+  for (const [, pv, key] of all) { if (tileCount <= TILE_MAX) break; dropTile(pv, key); }
+}
+// the tiles just past the screen, a few each frame (scrolling then finds them drawn)
+function drawAhead() {
+  aheadFrame = 0;
+  if (!current || zoomTimer || activePointer) return;
+  const vr = $('pages').getBoundingClientRect();
+  const t0 = performance.now();
+  let more = false;
+  for (const pv of pageViews) {
+    if (!pv.vis) continue;
+    const r = pv.div.getBoundingClientRect();
+    if (r.bottom < vr.top - vr.height || r.top > vr.bottom + vr.height) continue;
+    tilesIn(pageArea(pv, r, vr, TILE_AHEAD), (tx, ty) => {
+      if (tileCount >= TILE_MAX) return;
+      const t = pv.tiles.get(tx + ',' + ty);
+      if (t && !t.dirty && t.scale === pv.scale) return;
+      if (performance.now() - t0 > 6) { more = true; return; }
+      ensureTile(pv, tx, ty);
+    });
+  }
+  if (more) aheadFrame = requestAnimationFrame(drawAhead);
+}
+function ensureTile(pv, tx, ty) {
+  const key = tx + ',' + ty;
+  let t = pv.tiles.get(key);
+  if (t && !t.dirty && t.scale === pv.scale) return t;
+  if (!t || t.scale !== pv.scale) {
+    if (t) { pv.tiles.delete(key); tileCount--; t.c.remove(); tilePool.push(t.c); }
+    const c = tilePool.pop() || el('canvas', { class: 'tile' });
+    if (c.width !== TILE) { c.width = TILE; c.height = TILE; }
+    t = { c, tx, ty, scale: pv.scale, dirty: true };
+    pv.tiles.set(key, t); tileCount++;
+    pv.sheet.insertBefore(c, pv.live);
+    placeTile(pv, t);
+  }
+  drawTile(pv, t);
+  return t;
+}
+function tileCtx(t) {
+  const ctx = t.c.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, -t.tx * TILE, -t.ty * TILE);
+  return ctx;
+}
+function drawTile(pv, t) {
+  const ctx = t.c.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, TILE, TILE);
+  ctx.setTransform(1, 0, 0, 1, -t.tx * TILE, -t.ty * TILE);
+  const s = t.scale;
+  const hide = new Set(pv.skip || []);
+  if (editing && editing.pv === pv) hide.add(editing.orig);
+  renderPage(ctx, pv.page, s, hide, () => repaint(pv), [t.tx * TILE / s, t.ty * TILE / s, (t.tx + 1) * TILE / s, (t.ty + 1) * TILE / s]);
+  t.dirty = false;
+}
+const tileHits = (t, box) => !box || (t.tx * TILE / t.scale <= box[2] && (t.tx + 1) * TILE / t.scale >= box[0] && t.ty * TILE / t.scale <= box[3] && (t.ty + 1) * TILE / t.scale >= box[1]);
+
+// something on the page changed: its tiles again (box: only where it changed, in page units);
+// skip: things not drawn (being moved)
+function paintPage(pv, skip, box) {
+  pv.skip = skip || null;
+  if (pv.scale !== pv.want) { for (const t of pv.tiles.values()) t.dirty = true; scheduleWindows(); return; }
+  const vis = pv.vis;
+  for (const [k, t] of [...pv.tiles]) {
+    if (!tileHits(t, box)) continue;
+    const onScreen = vis && t.tx * TILE < vis[2] && (t.tx + 1) * TILE > vis[0] && t.ty * TILE < vis[3] && (t.ty + 1) * TILE > vis[1];
+    if (onScreen) drawTile(pv, t); else dropTile(pv, k);
+  }
+  if (!aheadFrame) aheadFrame = requestAnimationFrame(drawAhead);
+}
+function repaint(pv) { paintPage(pv, pv.skip); }
+// a new stroke on top of the page: drawn on the tiles it covers (nothing else is drawn again)
+function inkOnPage(pv, st) {
+  const b = strokeBox(st), dark = isDarkPaper(pv.page.paper);
+  for (const t of pv.tiles.values()) if (t.scale === pv.scale && tileHits(t, b)) drawStroke(tileCtx(t), st, pv.scale, dark);
+}
+// before a stroke: a zoom that is still settling is drawn now (the stroke is drawn at the new size)
+function settleNow() { if (zoomTimer) settleZoom(); }
 
 function visibleIndex() {
   const top = $('pages').getBoundingClientRect().top + 80;
@@ -2626,12 +2834,12 @@ function fingerMayDraw() {
 }
 
 function toPage(pv, e) {
-  const r = pv.live.getBoundingClientRect();
+  const r = pv.div.getBoundingClientRect();
   return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * ph(pv.page)];
 }
 
 function attachInput(pv) {
-  const live = pv.live;
+  const live = pv.hit;          // the page's input layer (over the drawing)
   // iPad Safari: stop the Pencil (and drawing fingers) from scrolling the page. Not for the text
   // tool: its tap has to stay a real tap, or the iPad won't open the keyboard.
   live.addEventListener('touchstart', (e) => {
@@ -2667,9 +2875,11 @@ function attachInput(pv) {
 
   live.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'pen') penSeen = true;
+    lastInk = performance.now();
     if (prefs.tool === 'text' || prefs.readOnly || prefs.tool === 'hand' || pinch.on) return;
     if (e.pointerType === 'touch' && (!fingerMayDraw() || pinch.pts.size > 1)) return;
     if (e.button > 0 || activePointer) return;
+    settleNow();
     if (prefs.tool === 'laser') {
       e.preventDefault();
       try { live.setPointerCapture(e.pointerId); } catch (err) { /* */ }
@@ -2692,6 +2902,7 @@ function attachInput(pv) {
       return;
     }
     if (!activePointer || activePointer.id !== e.pointerId) return;
+    lastInk = performance.now();
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     for (const ce of (evs.length ? evs : [e])) move(activePointer, ce);
   });
@@ -2708,8 +2919,28 @@ function pressure(e) {
   if (e.pointerType === 'mouse' || !e.pressure) return 0.5;
   return Math.min(1, e.pressure);
 }
-const liveCtx = (pv) => pv.live.getContext('2d');
-const clearLive = (pv) => liveCtx(pv).clearRect(0, 0, pv.live.width, pv.live.height);
+// the live layer (the stroke being written, the lasso, the eraser...): over the part of the page on the screen
+function placeLive(pv) {
+  const v = pv.liveArea, k = cssPer(pv, { scale: pv.liveScale });
+  if (!v) return;
+  pv.live.style.cssText = `left:${v[0] * k}px;top:${v[1] * k}px;width:${(v[2] - v[0]) * k}px;height:${(v[3] - v[1]) * k}px`;
+}
+function liveCtx(pv) {
+  const c = pv.live;
+  if (!pv.vis) { if (!pv.liveKey) scheduleWindows(); return c.getContext('2d'); }
+  const v = pv.vis.map((x, i) => (i < 2 ? Math.floor(x) : Math.ceil(x))), key = v.join(',') + '@' + pv.scale;
+  if (pv.liveKey !== key) {
+    c.width = v[2] - v[0]; c.height = v[3] - v[1];
+    pv.liveKey = key; pv.liveArea = v; pv.liveScale = pv.scale;
+    placeLive(pv);
+    c.getContext('2d').setTransform(1, 0, 0, 1, -v[0], -v[1]);
+  }
+  return c.getContext('2d');
+}
+function clearLive(pv) {
+  const ctx = liveCtx(pv);
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, pv.live.width, pv.live.height); ctx.restore();
+}
 
 let shaping = null;   // a shape that takes several taps (a grid, curves, polylines...): { pv, ink }
 
@@ -2822,8 +3053,8 @@ function keepInk(pv, k, hl) {
   pushUndo({ kind: 'page', idx: pageIdx(pv.page) });
   const strokes = made.map((j) => rnStroke(j, hl));
   pv.page.strokes.push(...strokes);
-  if (hl) paintPage(pv);
-  else for (const st of strokes) drawStroke(pv.base.getContext('2d'), st, pv.scale, isDarkPaper(pv.page.paper));
+  if (hl) paintPage(pv, null, unionBox(strokes));
+  else for (const st of strokes) inkOnPage(pv, st);
   changed();
 }
 
@@ -2901,7 +3132,7 @@ function keepShape(pv, j, hl) {
   pushUndo({ kind: 'page', idx: pageIdx(pv.page) });
   const s = rnStroke(j, hl);
   pv.page.strokes.push(s);
-  if (hl) paintPage(pv); else drawStroke(pv.base.getContext('2d'), s, pv.scale, isDarkPaper(pv.page.paper));
+  if (hl) paintPage(pv, null, strokeBox(s)); else inkOnPage(pv, s);
   changed();
 }
 
@@ -3163,17 +3394,18 @@ function eraseAt(a, x, y) {
 }
 function eraseSpot(a, x, y, r) {
   const page = a.pv.page;
-  const out = [];
+  const out = [], gone = [];
   let changedAny = false;
   for (const s of page.strokes) {
     if (prefs.eraseHlOnly && s.t !== 'hl' && !s.hl) { out.push(s); continue; }
     const reach = r + (s.t === 'rn' ? 0 : s.w / 2);
     if (!hitStroke(s, x, y, reach)) { out.push(s); continue; }
     changedAny = true;
+    gone.push(s);
     a.erased++;
     if (prefs.eraseMode === 'part') out.push(...cutStroke(s, x, y, reach));
   }
-  if (changedAny) { page.strokes = out; paintPage(a.pv); }
+  if (changedAny) { page.strokes = out; paintPage(a.pv, null, unionBox(gone)); }
 }
 function segDist(px, py, ax, ay, bx, by) {
   const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
