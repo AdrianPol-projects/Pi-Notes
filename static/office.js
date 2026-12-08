@@ -205,7 +205,7 @@ function startCell(pv, im, r, c) {
   te.c = Math.max(0, Math.min(c, tableLayout(im).n - 1));
   if (!te.ta) {
     const ta = el('textarea', { class: 'cellEdit', rows: 1, spellcheck: 'true', 'aria-label': 'Cell' });
-    ta.addEventListener('input', () => { if (!tableEdit) return; tableEdit.im.tb.rows[tableEdit.r][tableEdit.c] = ta.value; tableChanged(); });
+    ta.addEventListener('input', () => { if (!tableEdit) return; tableEdit.im.tb.rows[tableEdit.r][tableEdit.c] = ta.value; tableChanged(); if (window.kb) kb.changed(); });
     ta.addEventListener('keydown', (e) => {
       const t = tableEdit;
       if (!t) return;
@@ -228,9 +228,11 @@ function startCell(pv, im, r, c) {
     pv.div.append(ta);
   }
   placeCell();
+  if (window.kb) kb.prep(te.ta);
   te.ta.focus();          // in the tap: the iPad opens the keyboard
   try { te.ta.setSelectionRange(te.ta.value.length, te.ta.value.length); } catch (e) { /* */ }
   buildToolbar();
+  if (window.kb) kb.open();
 }
 function moveCell(r, c) { if (tableEdit) startCell(tableEdit.pv, tableEdit.im, r, c); }
 function placeCell() {
@@ -258,6 +260,7 @@ function finishTable() {
   tableEdit = null;
   clearTimeout(tableFrame); tableFrame = 0;
   ta.remove();
+  if (window.kb) kb.close(ta.value);
   if (JSON.stringify(im) !== JSON.stringify(orig)) { pushSnap(snap); tableLayout(im); changed(); }
   else pv.page.images = pv.page.images.map((x) => (x === im ? orig : x));
   paintPage(pv);

@@ -10,6 +10,13 @@ works offline.
 - Handwriting with pen, highlighter and eraser (Rnote's stroke engine, compiled to WebAssembly).
 - Hold a stroke to straighten it into a line, arrow, rectangle, ellipse and more.
 - Text boxes with per-word formatting, tables, and images.
+- Palm protection for writing with a stylus: the hand resting on the screen doesn't draw, scroll or zoom.
+  Set the writing hand and wrist position, or measure your own hand in *Settings → Palm protection*.
+- A suggestion bar while typing: word completions and corrections, the answer after "=" (`17/8=` offers
+  `2.125`), and molar masses (`M(H2O)=` offers `18.02 g/mol`). Numbers are written the English way
+  (`1,234.5`) or the Czech way (`1 234,5`).
+- An optional scientific keyboard (maths, sets and logic, Greek, chemistry) in place of the system keyboard.
+- The lasso moves writing, text and pictures between pages.
 - Import Word (.docx), Excel (.xlsx), CSV, text, Markdown, PDF and images; export PDF, Word, Excel and pictures.
 - Folders, favourites, search, earlier versions and a trash.
 - Saved on the device first and synced with your server whenever there is a connection.
@@ -93,7 +100,7 @@ docker run --rm -v pi-notes_notes-data:/data -v "$PWD":/b alpine tar czf /b/note
 | `server.py` | Notebooks, sync, assets, accounts API |
 | `slides.py` | Presentations and designs: rooms, live sync (Yjs over WebSocket), share links, members |
 | `accounts.py` | Keys, people and permissions |
-| `static/` | The web app: `app.js` (notebooks and library), `office.js` (tables, Word, Excel), `slides*.js` (presentations), `design*.js` (designs), `sw.js` (offline) |
+| `static/` | The web app: `app.js` (notebooks and library), `office.js` (tables, Word, Excel), `keys.js` (suggestions, calculator, scientific keyboard), `slides*.js` (presentations), `design*.js` (designs), `sw.js` (offline) |
 | `ink/` | The handwriting engine (Rust → WebAssembly); see `ink/README.md` to rebuild it |
 | `yjs-build/` | Builds `static/lib/slides-lib.min.js` (Yjs, Quill and friends) with esbuild |
 
@@ -116,3 +123,6 @@ Bundled third-party code keeps its own licence:
 - [gifenc](https://github.com/mattdesl/gifenc) and [mp4-muxer](https://github.com/Vanilagy/mp4-muxer)
   (`static/lib/video-lib.min.js`): MIT
 - [Fraunces](https://github.com/undercasetype/Fraunces) font: SIL Open Font License 1.1 (`static/fonts/OFL.txt`)
+- Word lists in `static/words/` (the 20,000 most used English and Czech words, for suggestions): taken from
+  [wordfreq](https://github.com/rspeer/wordfreq) by Robyn Speer, whose data is licensed
+  [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The lists are shared under the same licence.

@@ -58,7 +58,7 @@ const SHAPES = { line: '╱ Line', arrow: '→ Arrow', rect: '▭ Box', ellipse:
 
 // ---- Rnote's stroke engine (rnote-compose, GPL-3.0-or-later, by The Rnote Authors), built for the
 // browser as WebAssembly (ink/, see ../ink): the pens build and draw strokes the way Rnote does.
-const INK_VERSION = '20261208e';
+const INK_VERSION = '20261208f';
 let ink = null;
 const inkReady = import('./ink/pinotes_ink.js?v=' + INK_VERSION).then(async (m) => {
   await m.default({ module_or_path: 'ink/pinotes_ink_bg.wasm?v=' + INK_VERSION });
@@ -1309,6 +1309,7 @@ async function settings() {
       isAdmin() ? 'The main key: you decide who else can use Pi Notes and what they see.' : permsText(account.perms)))) : null,
     getKey() ? el('div', { class: 'list' }, button('Your name and colour…', () => close('me')), isAdmin() ? button('People and permissions…', () => close('people'), 'primary') : null) : null,
     el('label', { class: 'check' }, finger, 'Draw with a finger too (off: the Apple Pencil writes, fingers scroll)'),
+    el('div', { class: 'list' }, button('Palm protection and your hand…', () => close('palm')), button('Keyboard, suggestions and numbers…', () => close('typing'))),
     el('p', { class: 'small' }, 'Linked to the Pi: ' + (getKey() ? 'yes' : 'no') + '. Last sync: ' + (sync.lastOk ? new Date(sync.lastOk).toLocaleString() : 'not yet') + '. ' + used),
     el('p', { class: 'small' }, 'Add Pi Notes to the Home Screen (Safari: Share › Add to Home Screen): it opens like an app, works offline, and the iPad keeps its notes.'),
     el('div', { class: 'list' }, button(getKey() ? 'Sign in with another key' : 'Enter the key', () => close('key')), getKey() ? button('Sign out on this device', () => close('forget'), 'danger') : null),
@@ -1316,8 +1317,73 @@ async function settings() {
   prefs.fingerDraw = finger.checked; savePrefs();
   if (r === 'key') show('keyView');
   if (r === 'me') await myNameDialog();
+  if (r === 'palm') await palmDialog();
+  if (r === 'typing' && window.typingDialog) await typingDialog();
   if (r === 'people') await peopleDialog();
   if (r === 'forget') await signOut();
+}
+// palm protection: how, which hand, where the wrist is; or measured (write in the box, resting your hand)
+async function palmDialog() {
+  const P = prefs.palm;
+  const info = el('p', { class: 'small' });
+  const showInfo = () => {
+    info.textContent = P.zone ? 'Measured for your hand: touches in that area next to the Pencil are ignored.'
+      : 'From the hand and wrist above. Measuring it fits it to how you write.';
+  };
+  showInfo();
+  const area = el('div', { class: 'calib' }, el('span', {}, 'Write a few words here with the Pencil, resting your hand as you do'));
+  const cv = el('canvas', { class: 'calibInk' });
+  area.append(cv);
+  const counter = el('p', { class: 'small' });
+  const marks = [];        // where the hand touched, from the Pencil's tip
+  let lastPen = null, pending = [];
+  const ink2 = () => cv.getContext('2d');
+  const sizeCanvas = () => { const r = area.getBoundingClientRect(); cv.width = r.width; cv.height = r.height; };
+  area.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    const r = area.getBoundingClientRect();
+    if (!cv.width) sizeCanvas();
+    if (e.pointerType === 'pen' || e.pointerType === 'mouse') {
+      lastPen = [e.clientX, e.clientY, performance.now()];
+      for (const t of pending) if (lastPen[2] - t[2] < 1500) marks.push([t[0] - lastPen[0], t[1] - lastPen[1]]);
+      pending = [];
+      const c = ink2(); c.fillStyle = '#2747b8'; c.beginPath(); c.arc(e.clientX - r.left, e.clientY - r.top, 2, 0, 7); c.fill();
+    } else {
+      if (lastPen && performance.now() - lastPen[2] < 1500) marks.push([e.clientX - lastPen[0], e.clientY - lastPen[1]]);
+      else pending.push([e.clientX, e.clientY, performance.now()]);
+      const c = ink2(); c.fillStyle = 'rgba(224,27,36,.35)'; c.beginPath(); c.arc(e.clientX - r.left, e.clientY - r.top, 14, 0, 7); c.fill();
+    }
+    counter.textContent = marks.length ? 'Hand touches measured: ' + marks.length + (marks.length < 3 ? ' (a few more)' : ' ✓') : '';
+  });
+  area.addEventListener('pointermove', (e) => {
+    if (!(e.buttons & 1) || e.pointerType === 'touch') return;
+    const r = area.getBoundingClientRect();
+    lastPen = [e.clientX, e.clientY, performance.now()];
+    const c = ink2(); c.fillStyle = '#2747b8'; c.beginPath(); c.arc(e.clientX - r.left, e.clientY - r.top, 1.6, 0, 7); c.fill();
+  });
+  area.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+  const r = await modal('Palm protection', (b, close) => b.append(
+    el('p', {}, 'While you write with the Pencil, the hand on the screen is left alone: it doesn’t scroll, zoom or draw.'),
+    el('h3', {}, 'Protection'),
+    choiceRow([['on', 'On'], ['strict', 'Strict'], ['off', 'Off']], P.mode, (v) => { P.mode = v; }),
+    el('p', { class: 'small' }, 'On: one finger still scrolls, away from your hand. Strict: while you use the Pencil, one finger does nothing; scroll and zoom with two fingers.'),
+    el('h3', {}, 'You write with'),
+    choiceRow([['right', 'Right hand'], ['left', 'Left hand']], P.hand, (v) => { P.hand = v; }),
+    choiceRow([['below', 'Wrist below the line'], ['above', 'Wrist above the line (hooked)']], P.wrist, (v) => { P.wrist = v; }),
+    el('h3', {}, 'Measure it'), area, counter, info,
+    buttonsRow(P.zone ? button('Forget the measuring', () => close('reset')) : null,
+      button('Done', () => close('ok'), 'primary'))));
+  if (r === 'reset') P.zone = null;
+  else if (marks.length >= 3) {
+    // the area the hand touched, with room around it; the hand and wrist follow from where it was
+    const xs = marks.map((m) => m[0]), ys = marks.map((m) => m[1]);
+    const pad = 90;
+    P.zone = [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad];
+    const mx = xs.reduce((a, b) => a + b, 0) / xs.length, my = ys.reduce((a, b) => a + b, 0) / ys.length;
+    P.hand = mx < 0 ? 'left' : 'right'; P.wrist = my < 0 ? 'above' : 'below';
+    toast('Measured: ' + (P.hand === 'left' ? 'left' : 'right') + ' hand, wrist ' + (P.wrist === 'above' ? 'above' : 'below') + ' the line');
+  }
+  savePrefs(); palmClass();
 }
 async function signOut() {
   if (!isAdmin()) {
@@ -2060,6 +2126,8 @@ function buildToolbar() {
   $('lockBtn').classList.toggle('on', !!prefs.readOnly);
   $('lockBtn').textContent = prefs.readOnly ? '🔒︎' : '🔓︎';
   $('editorView').classList.toggle('readOnly', !!prefs.readOnly || prefs.tool === 'hand');
+  $('editorView').classList.toggle('textTool', prefs.tool === 'text');
+  palmClass();
   buildOptions();
   const z = Math.round(prefs.zoom * 100);
   $('zoomLabel').textContent = z + '%';
@@ -2409,6 +2477,7 @@ const MENUS = {
     '-',
     ['Read only (the Pencil scrolls)', () => toggleReadOnly(), '', false, '', !!prefs.readOnly],
     ['Draw with a finger too', () => { prefs.fingerDraw = !fingerMayDraw(); savePrefs(); }, '', false, '', !!fingerMayDraw()],
+    ['Palm protection…', () => palmDialog()],
     ['Focus mode (the page only)', () => setFocus(true), 'F'],
     ['Show the floating menu', () => { panelOpen = !panelOpen; buildToolbar(); }, '', false, '', panelOpen],
     ['Floating menu back on top', () => { prefs.menuDock = 'top'; delete prefs.menuAt; savePrefs(); placeOptions(); }, '', !prefs.menuDock || prefs.menuDock === 'top'],
@@ -2441,7 +2510,7 @@ function openMenu(name, anchor) {
     if (typeof it === 'string') { pop.append(el('div', { class: 'mhead' }, it)); continue; }
     const [label, act, key, disabled, cls, checked] = it;
     const b = button('', () => { closeMenu(); act(); }, 'mi' + (cls ? ' ' + cls : ''), { disabled: !!disabled });
-    b.append(el('span', { class: 'chk' }, checked ? '✓' : ''), el('span', {}, label), key ? el('span', { class: 'k' }, key) : null);
+    b.append(el('span', { class: 'chk' }, checked ? '✓' : ''), el('span', {}, label), key ? el('span', { class: 'k' }, key) : '');
     pop.append(b);
   }
   for (const x of document.querySelectorAll('.menubar button')) x.classList.toggle('open', x === anchor);
@@ -2509,14 +2578,24 @@ function fitPage() {
   pv.div.scrollIntoView({ block: 'start' });
 }
 // two fingers on the pages: zoom them (the controls stay)
-const pinch = { pts: new Map(), d0: 0, z0: 1, on: false, frame: 0, target: 1, focal: null };
+const pinch = { pts: new Map(), down: new Map(), d0: 0, z0: 1, on: false, frame: 0, target: 1, focal: null, manualPan: false };
 function pinchDist() { const [a, b] = [...pinch.pts.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]); }
 function pinchMid() { const [a, b] = [...pinch.pts.values()]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }
 $('pages').addEventListener('pointerdown', (e) => {
   if (e.pointerType !== 'touch') return;
+  const now = performance.now();
+  let why = palmKind(e.clientX, e.clientY, touchSize(e));
+  // only where the hand usually lies, with another finger just down: two fingers, a pinch (both of them)
+  const partner = [...pinch.down.values()].some((t) => now - t < 300) || [...palmPointers.values()].some((p) => p.soft && now - p.t < 300);
+  if (why === 1 && partner) {
+    why = 0;
+    for (const [id, p] of palmPointers) if (p.soft && now - p.t < 300) { palmPointers.delete(id); pinch.pts.set(id, [p.x, p.y]); pinch.down.set(id, p.t); pinch.manualPan = true; }
+  }
+  if (why) { palmPointers.set(e.pointerId, { soft: why === 1, t: now, x: e.clientX, y: e.clientY }); e.stopImmediatePropagation(); return; }
   pinch.pts.set(e.pointerId, [e.clientX, e.clientY]);
+  pinch.down.set(e.pointerId, now);
   if (pinch.pts.size === 2) {
-    pinch.on = true; pinch.d0 = pinchDist(); pinch.z0 = prefs.zoom;
+    pinch.on = true; pinch.d0 = pinchDist(); pinch.z0 = prefs.zoom; pinch.lastMid = pinchMid();
     // a finger stroke that had just started: not a stroke, a pinch
     if (activePointer && activePointer.pv) {
       const a = activePointer; activePointer = null;
@@ -2526,14 +2605,23 @@ $('pages').addEventListener('pointerdown', (e) => {
   }
 }, true);
 $('pages').addEventListener('pointermove', (e) => {
+  const pp = palmPointers.get(e.pointerId);
+  if (pp) { pp.x = e.clientX; pp.y = e.clientY; return; }
   if (!pinch.pts.has(e.pointerId)) return;
   pinch.pts.set(e.pointerId, [e.clientX, e.clientY]);
   if (!pinch.on || pinch.pts.size < 2) return;
   pinch.target = pinch.z0 * pinchDist() / Math.max(10, pinch.d0);
   pinch.focal = pinchMid();
-  if (!pinch.frame) pinch.frame = requestAnimationFrame(() => { pinch.frame = 0; setZoom(pinch.target, pinch.focal); });
+  if (!pinch.frame) pinch.frame = requestAnimationFrame(() => {
+    pinch.frame = 0;
+    const mid = pinch.focal;
+    setZoom(pinch.target, mid);
+    // strict palm protection: the page doesn't scroll by itself, so two fingers move it here
+    if ((pinch.manualPan || $('editorView').classList.contains('palmStrict')) && pinch.lastMid) { const p = $('pages'); p.scrollLeft -= mid[0] - pinch.lastMid[0]; p.scrollTop -= mid[1] - pinch.lastMid[1]; }
+    pinch.lastMid = mid;
+  });
 }, true);
-const pinchEnd = (e) => { pinch.pts.delete(e.pointerId); if (pinch.pts.size < 2) pinch.on = false; };
+const pinchEnd = (e) => { palmPointers.delete(e.pointerId); pinch.pts.delete(e.pointerId); pinch.down.delete(e.pointerId); if (pinch.pts.size < 2) pinch.on = false; if (!pinch.pts.size) pinch.manualPan = false; };
 $('pages').addEventListener('pointerup', pinchEnd, true);
 $('pages').addEventListener('pointercancel', pinchEnd, true);
 // Safari's own pinch (it would zoom the whole app)
@@ -2778,6 +2866,7 @@ async function addPage(at, template) {
 
 function snapshot(step) {
   if (step.kind === 'pages') return { kind: 'pages', pages: current.pages.slice() };
+  if (step.kind === 'multi') return { kind: 'multi', snaps: step.idxs.map((idx) => snapshot({ kind: 'page', idx })) };
   const page = current.pages[step.idx];
   return { kind: 'page', id: page.id, strokes: page.strokes.slice(), texts: page.texts.slice(), images: page.images.slice() };
 }
@@ -2791,6 +2880,7 @@ const pushUndo = (step) => pushSnap(snapshot(step));
 const pageIdx = (page) => current.pages.indexOf(page);
 function restore(snap) {
   if (snap.kind === 'pages') { current.pages = snap.pages; buildPages(); return; }
+  if (snap.kind === 'multi') { snap.snaps.forEach(restore); return; }
   const page = current.pages.find((p) => p.id === snap.id);
   if (!page) return;
   page.strokes = snap.strokes; page.texts = snap.texts; page.images = snap.images;
@@ -2803,7 +2893,11 @@ function undoRedo(from, to) {
   clearSelection();
   const idx = snap.kind === 'page' ? current.pages.findIndex((p) => p.id === snap.id) : 0;
   if (idx < 0) return;
-  to.push(snap.kind === 'pages' ? snapshot({ kind: 'pages' }) : snapshot({ kind: 'page', idx }));
+  if (snap.kind === 'multi') {
+    const idxs = snap.snaps.map((x) => current.pages.findIndex((p) => p.id === x.id));
+    if (idxs.some((i) => i < 0)) return;
+    to.push(snapshot({ kind: 'multi', idxs }));
+  } else to.push(snap.kind === 'pages' ? snapshot({ kind: 'pages' }) : snapshot({ kind: 'page', idx }));
   restore(snap); changed(); updateUndoButtons();
 }
 const undo = () => undoRedo(undoStack, redoStack);
@@ -2827,6 +2921,59 @@ document.addEventListener('keydown', (e) => {
 
 let penSeen = false;   // an Apple Pencil (or another pen) was used: fingers scroll unless set otherwise
 let activePointer = null;
+
+// ---- palm protection: the hand resting on the screen while the Pencil writes doesn't scroll, zoom or draw.
+// A touch is the hand when: the Pencil is down (or was a moment ago, or hovers), the contact is wide, or it
+// lands where the hand lies next to the Pencil (from the hand and wrist chosen, or measured: Calibrate).
+// 'strict': while the Pencil is in use one finger does nothing; two fingers scroll and zoom.
+prefs.palm = Object.assign({ mode: 'on', hand: 'right', wrist: 'below', zone: null }, prefs.palm);
+const pen = { down: false, x: 0, y: 0, t: -1e9 };       // the Pencil: where it was last (touching or hovering), when
+const palmPointers = new Map();     // id: { soft (only where the hand lies), t, x, y }
+function notePen(e) {
+  if (e.pointerType !== 'pen') {
+    // a tap on the bars or a menu: the hand has left the page, so a touch there next is a finger
+    if (e.type === 'pointerdown' && !pen.down && !(e.target.closest && e.target.closest('#pages'))) pen.t = -1e9;
+    return;
+  }
+  pen.x = e.clientX; pen.y = e.clientY; pen.t = performance.now();
+  if (e.type === 'pointerdown') { pen.down = true; if (!penSeen) { penSeen = true; palmClass(); } }
+  else if (e.type === 'pointerup' || e.type === 'pointercancel') pen.down = false;
+}
+for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) document.addEventListener(t, notePen, { capture: true, passive: true });
+// where the hand lies, from the Pencil's tip (CSS pixels): [left, top, right, bottom]
+function palmZone() {
+  const P = prefs.palm;
+  if (P.zone) return P.zone;
+  const L = P.hand === 'left', up = P.wrist === 'above';
+  return [L ? -560 : -90, up ? -640 : -150, L ? 90 : 560, up ? 150 : 640];
+}
+const touchSize = (t) => Math.max(t.width || 0, t.height || 0, 2 * (t.radiusX || 0), 2 * (t.radiusY || 0));
+function palmKind(x, y, size) {      // 2: surely the hand; 1: where the hand lies (unless a second finger joins); 0: a finger
+  const P = prefs.palm;
+  if (P.mode === 'off' || !penSeen) return 0;
+  const ago = performance.now() - pen.t;
+  if (pen.down || ago < 350) return 2;               // writing, just lifted, or hovering: any other touch is the hand
+  if (size > 44) return 2;                           // wide: a palm, not a fingertip
+  if (ago < 1500) {
+    const z = palmZone(), dx = x - pen.x, dy = y - pen.y;
+    if (dx >= z[0] && dx <= z[2] && dy >= z[1] && dy <= z[3]) return 1;
+  }
+  return 0;
+}
+function palmClass() { $('editorView').classList.toggle('palmStrict', prefs.palm.mode === 'strict' && penSeen); }
+// the hand's touches: no scrolling (touchstart) and nothing else (pointerdown, decided in the pinch handler)
+$('pages').addEventListener('touchstart', (e) => {
+  let palm = false;
+  for (const t of e.changedTouches) if (t.touchType !== 'stylus' && palmKind(t.clientX, t.clientY, touchSize(t)) === 2) palm = true;
+  if (palm && e.cancelable) e.preventDefault();
+}, { capture: true, passive: false });
+// a hand already resting (and scrolling) when the Pencil comes down: it stops moving the page
+$('pages').addEventListener('touchmove', (e) => {
+  if (pinch.manualPan) { if (e.cancelable) e.preventDefault(); return; }
+  if (prefs.palm.mode === 'off' || !pen.down || pinch.on) return;
+  if ([...e.changedTouches].every((t) => t.touchType === 'stylus')) return;
+  if (e.cancelable) e.preventDefault();
+}, { capture: true, passive: false });
 
 function fingerMayDraw() {
   if (prefs.fingerDraw != null) return prefs.fingerDraw;
@@ -2877,7 +3024,7 @@ function attachInput(pv) {
     if (e.pointerType === 'pen') penSeen = true;
     lastInk = performance.now();
     if (prefs.tool === 'text' || prefs.readOnly || prefs.tool === 'hand' || pinch.on) return;
-    if (e.pointerType === 'touch' && (!fingerMayDraw() || pinch.pts.size > 1)) return;
+    if (e.pointerType === 'touch' && (!fingerMayDraw() || pinch.pts.size > 1 || palmPointers.has(e.pointerId))) return;
     if (e.button > 0 || activePointer) return;
     settleNow();
     if (prefs.tool === 'laser') {
@@ -2988,7 +3135,7 @@ function move(a, e) {
   const [x, y] = toPage(a.pv, e);
   if (a.tool === 'laser') { laserAdd(a.pv, x, y); return; }
   if (a.tool === 'lasso') {
-    if (a.mode === 'move') { a.dx = x - a.start[0]; a.dy = y - a.start[1]; drawTransformed(a, a.dx, a.dy, 1); return; }
+    if (a.mode === 'move') { a.dx = x - a.start[0]; a.dy = y - a.start[1]; a.tgt = pageAt(e.clientX, e.clientY) || a.pv; drawTransformed(a, a.dx, a.dy, 1); return; }
     if (a.mode === 'resize') {
       const b = selection.box;
       a.k = Math.max(0.1, Math.max((x - b[0]) / (b[2] - b[0]), (y - b[1]) / (b[3] - b[1])));
@@ -3492,11 +3639,16 @@ function clearSelection() {
 }
 // the selection while dragged or resized (drawn on the live layer, the page without it below)
 function drawTransformed(a, dx, dy, k) {
-  const pv = a.pv, ctx = liveCtx(pv), sc = pv.scale, dark = isDarkPaper(pv.page.paper);
+  const pv = a.pv;
   if (!a.lifted) { a.lifted = true; paintPage(pv, new Set([...selection.strokes, ...selection.texts, ...selection.images])); }
-  clearLive(pv);
+  // over another page: drawn there (where it lands when let go)
+  const tgt = a.tgt || pv, off = pageOffset(pv, tgt);
+  if (a.drawnOn && a.drawnOn !== tgt) clearLive(a.drawnOn);
+  a.drawnOn = tgt;
+  const ctx = liveCtx(tgt), sc = tgt.scale, dark = isDarkPaper(tgt.page.paper);
+  clearLive(tgt);
   const b = selection.box;
-  const things = transformed(dx, dy, k, b[0], b[1]);
+  const things = transformed(dx + off[0], dy + off[1], k, b[0], b[1]);
   for (const im of things.images) { if (im.tb) { drawTable(ctx, im, sc, dark); continue; } const img = assetImage(im.a); if (img) ctx.drawImage(img, im.x * sc, im.y * sc, im.w * sc, im.h * sc); }
   for (const s of things.strokes) drawStroke(ctx, s, sc, dark);
   for (const t of things.texts) drawText(ctx, t, sc, dark);
@@ -3522,8 +3674,43 @@ function transformed(dx, dy, k, ox, oy) {
     im.tb && k !== 1 ? { tb: Object.assign({}, im.tb, { s: Math.max(6, im.tb.s * k) }) } : {}));
   return { strokes, texts, images: imgs };
 }
+// the page under a point on the screen (between two pages: the nearer one)
+function pageAt(cx, cy) {
+  let best = null, bd = Infinity;
+  for (const pv of pageViews) {
+    const r = pv.div.getBoundingClientRect();
+    if (cx < r.left - 40 || cx > r.right + 40) continue;
+    const d = cy < r.top ? r.top - cy : cy > r.bottom ? cy - r.bottom : 0;
+    if (d < bd) { bd = d; best = pv; }
+  }
+  return bd < 200 ? best : null;
+}
+// page units to add to a place on one page for the same place on the screen over another
+function pageOffset(from, to) {
+  if (from === to) return [0, 0];
+  const a = from.div.getBoundingClientRect(), b = to.div.getBoundingClientRect(), k = W / a.width;
+  return [(a.left - b.left) * k, (a.top - b.top) * k];
+}
+// the selection let go over another page: it moves there (one undo brings both pages back)
+function moveSelectionTo(a, dx, dy) {
+  const src = a.pv, dst = a.tgt, off = pageOffset(src, dst);
+  pushUndo({ kind: 'multi', idxs: [pageIdx(src.page), pageIdx(dst.page)] });
+  const b = selection.box;
+  const t = transformed(dx + off[0], dy + off[1], 1, b[0], b[1]);
+  src.page.strokes = src.page.strokes.filter((s) => !selection.strokes.has(s));
+  src.page.texts = src.page.texts.filter((x) => !selection.texts.has(x));
+  src.page.images = src.page.images.filter((im) => !selection.images.has(im));
+  dst.page.strokes.push(...t.strokes); dst.page.texts.push(...t.texts); dst.page.images.push(...t.images);
+  clearLive(src); clearLive(dst);
+  clearSelection();
+  paintPage(src); paintPage(dst);
+  selectThings(dst, new Set(t.strokes), new Set(t.texts), new Set(t.images));
+  changed();
+}
 function finishTransform(a, dx, dy, k) {
   const pv = a.pv;
+  if (a.drawnOn && a.drawnOn !== pv) clearLive(a.drawnOn);
+  if (k === 1 && a.tgt && a.tgt !== pv) { moveSelectionTo(a, dx, dy); return; }
   if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(k - 1) < 0.01) { paintPage(pv); showSelectionBox(); return; }
   pushUndo({ kind: 'page', idx: pageIdx(pv.page) });
   const b = selection.box;
@@ -3608,7 +3795,7 @@ function startText(pv, x, y) {
   pv.div.append(box);
   renderEditor();
   placeEditing();
-  ta.addEventListener('input', () => { if (!editing) return; readEditor(); growEditing(); });
+  ta.addEventListener('input', () => { if (!editing) return; readEditor(); growEditing(); if (window.kb) kb.changed(); });
   ta.addEventListener('beforeinput', (e) => {
     if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') { e.preventDefault(); typeInEditor('\n'); }
   });
@@ -3637,9 +3824,11 @@ function startText(pv, x, y) {
   dragGrip(grip, (dx, dy, s) => { editing.t.x = s.x + dx; editing.t.y = s.y + dy; placeEditing(); }, () => ({ x: editing.t.x, y: editing.t.y }), toggleTextMenu);
   dragGrip(widthGrip, (dx, dy, s) => { editing.t.w = Math.max(60, Math.min(W - editing.t.x, s.w + dx)); placeEditing(); }, () => ({ w: editing.t.w }), toggleTextMenu);
   if (hit) paintPage(pv);
+  if (window.kb) kb.prep(ta);          // the scientific keyboard (when on): no system keyboard
   ta.focus();          // during the tap: the iPad opens the keyboard
   if (hit) setEditorSel(editing.t.v.length, editing.t.v.length);
   buildToolbar();
+  if (window.kb) kb.open();
 }
 
 // the words in the box being written, as spans that look like the page will
@@ -3865,6 +4054,7 @@ function commitText() {
   const { pv, t, orig, snap, box } = editing;
   editing = null;
   box.remove();
+  if (window.kb) kb.close(t.v);
   // trailing spaces and empty lines go
   const keep = t.v.replace(/\s+$/, '').length;
   if (keep < t.v.length) setRuns(t, cutRuns(runsOf(t), 0, keep)[1].length ? cutRuns(runsOf(t), 0, keep)[1] : []);
