@@ -1,7 +1,7 @@
 // Pi Notes offline: the app's files come from this cache (and are refreshed in the background);
 // notes never pass through here - they live in IndexedDB, and the API always goes to the Pi.
-const CACHE = 'pinotes-20261208b';
-const FILES = ['./', 'index.html', 'style.css?v=20261208b', 'office.js?v=20261208b', 'app.js?v=20261208b', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'lib/pdf.min.js', 'lib/pdf.worker.min.js', 'fonts/fraunces-normal.woff2', 'fonts/fraunces-italic.woff2', 'ink/pinotes_ink.js?v=20261208b', 'ink/pinotes_ink_bg.wasm?v=20261208b', 'slides.html', 'lib/quill.core.css?v=20261208b', 'slides.css?v=20261208b', 'lib/slides-lib.min.js?v=20261208b', 'slides-render.js?v=20261208b', 'slides-io.js?v=20261208b', 'slides-show.js?v=20261208b', 'slides-ui.js?v=20261208b', 'slides.js?v=20261208b', 'design.html', 'design.css?v=20261208b', 'design-ui.js?v=20261208b', 'lib/video-lib.min.js?v=20261208b'];
+const CACHE = 'pinotes-20261208d';
+const FILES = ['./', 'index.html', 'style.css?v=20261208d', 'office.js?v=20261208d', 'app.js?v=20261208d', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'lib/pdf.min.js', 'lib/pdf.worker.min.js', 'fonts/fraunces-normal.woff2', 'fonts/fraunces-italic.woff2', 'ink/pinotes_ink.js?v=20261208d', 'ink/pinotes_ink_bg.wasm?v=20261208d', 'slides.html', 'lib/quill.core.css?v=20261208d', 'slides.css?v=20261208d', 'lib/slides-lib.min.js?v=20261208d', 'slides-render.js?v=20261208d', 'slides-io.js?v=20261208d', 'slides-show.js?v=20261208d', 'slides-ui.js?v=20261208d', 'slides.js?v=20261208d', 'design.html', 'design.css?v=20261208d', 'design-ui.js?v=20261208d', 'lib/video-lib.min.js?v=20261208d'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

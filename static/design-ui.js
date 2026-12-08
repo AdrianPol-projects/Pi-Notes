@@ -232,13 +232,13 @@ startShow = function (id) { playDesign(Math.max(0, order().indexOf(id || order()
     const io = typeof slidesIO !== 'undefined' ? slidesIO : null;
     const file = d.File;
     d.File = () => [
-      ['New design…', () => newDesignDialog(), '', !own],
-      ['Make a copy', () => copyPresentation(), '', !own],
+      ['New design…', () => newDesignDialog(), '', !canCreateHere()],
+      [isPresOwner() ? 'Make a copy' : 'Save a copy as mine', () => copyPresentation(), '', !canCreateHere()],
       ['Rename…', () => renamePresentation(), '', !ed],
       '-',
-      ['Share…', () => shareDialog(), '', !own],
-      ['Version history…', () => versionsDialog(), '', !own],
-      ['Keep a version now', () => keepVersion(), '', !own],
+      ['Share…', () => shareDialog(), '', !isPresOwner()],
+      ['Version history…', () => versionsDialog(), '', !isPresOwner()],
+      ['Keep a version now', () => keepVersion(), '', !isPresOwner()],
       '-',
       { sub: 'Import', disabled: !ed, items: () => [
         ['Pictures…', () => pickPictures()],
@@ -251,7 +251,7 @@ startShow = function (id) { playDesign(Math.max(0, order().indexOf(id || order()
       ['Resize…', () => resizeDialog(), '', !ed],
       '-',
       ['Pi Notes library', () => backToLibrary(), '', !own],
-      ['Delete this design…', () => deletePresentation(), '', !own, null, 'danger'],
+      ['Delete this design…', () => deletePresentation(), '', !isPresOwner(), null, 'danger'],
     ];
     void file;
     const view = d.View;
@@ -1343,7 +1343,7 @@ function closePlayer() {
 function loadVideoLib() {
   if (window.VideoLib) return Promise.resolve(window.VideoLib);
   return new Promise((res, rej) => {
-    const s = el('script', { src: '/lib/video-lib.min.js?v=20261208b' });
+    const s = el('script', { src: '/lib/video-lib.min.js?v=20261208d' });
     s.onload = () => (window.VideoLib ? res(window.VideoLib) : rej(new Error('The video maker didn’t load')));
     s.onerror = () => rej(new Error('The video maker didn’t load (are you offline?)'));
     document.head.append(s);
@@ -1590,7 +1590,7 @@ function newDesignDialog() {
 }
 async function createDesign(name, w, h) {
   try {
-    const p = await api('/api/pres', { method: 'POST', body: JSON.stringify({ title: 'Untitled ' + name.toLowerCase(), kind: 'design', size: [w, h] }) });
+    const p = await api('/api/pres', { method: 'POST', headers: keyHeaders(), body: JSON.stringify({ title: 'Untitled ' + name.toLowerCase(), kind: 'design', size: [w, h] }) });
     location.href = '/design#' + p.id;
     location.reload();
   } catch (e) { toast(e.message, 5000); }

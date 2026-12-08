@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=20261208b">
+<link rel="stylesheet" href="style.css?v=20261208d">
 </head>
 <body>
 
@@ -23,7 +23,7 @@
   <div class="keyBox">
     <img src="icons/icon-192.png" alt="" class="keyLogo">
     <h1>Pi Notes</h1>
-    <p>Enter your secret key. It stays on this device; your notes are only shared with your Pi.</p>
+    <p>Enter your key: the main key, or the one you were given. It stays on this device; your notes are only shared with your Pi.</p>
     <form id="keyForm">
       <input id="keyInput" type="password" autocomplete="current-password" placeholder="Secret key" required>
       <button type="submit" class="primary">Unlock</button>
@@ -39,6 +39,7 @@
     <h1 class="barTitle">Notebooks</h1>
     <span class="grow"></span>
     <span id="syncStatus" class="sync" role="status"></span>
+    <button id="whoBtn" class="whoBtn" hidden></button>
     <div class="plate">
       <button id="syncNow" class="icon" title="Sync now" aria-label="Sync now">⟳</button>
       <button id="shareHelp" class="icon" title="Send from other apps" aria-label="Send from other apps">⇪</button>
@@ -115,7 +116,7 @@
 
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="office.js?v=20261208b"></script>
-<script src="app.js?v=20261208b"></script>
+<script src="office.js?v=20261208d"></script>
+<script src="app.js?v=20261208d"></script>
 </body>
 </html>

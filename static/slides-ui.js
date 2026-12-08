@@ -541,13 +541,13 @@ function menuDefs() {
   const io = typeof slidesIO !== 'undefined' ? slidesIO : null;
   return {
     File: () => [
-      ['New presentation', () => newPresentation(), '', !own],
-      ['Make a copy', () => copyPresentation(), '', !own],
+      ['New presentation', () => newPresentation(), '', !canCreateHere()],
+      [isPresOwner() ? 'Make a copy' : 'Save a copy as mine', () => copyPresentation(), '', !canCreateHere()],
       ['Rename…', () => renamePresentation(), '', !ed],
       '-',
-      ['Share…', () => shareDialog(), '', !own],
-      ['Version history…', () => versionsDialog(), '', !own],
-      ['Keep a version now', () => keepVersion(), '', !own],
+      ['Share…', () => shareDialog(), '', !isPresOwner()],
+      ['Version history…', () => versionsDialog(), '', !isPresOwner()],
+      ['Keep a version now', () => keepVersion(), '', !isPresOwner()],
       '-',
       { sub: 'Import', disabled: !ed, items: () => [
         ['PowerPoint (.pptx)…', () => io && io.importPptx(), '', !io],
@@ -570,7 +570,7 @@ function menuDefs() {
       ['Header and footer…', () => footerDialog(), '', !ed],
       '-',
       ['Pi Notes library', () => backToLibrary(), '', !own],
-      ['Delete this presentation…', () => deletePresentation(), '', !own, null, 'danger'],
+      ['Delete this presentation…', () => deletePresentation(), '', !isPresOwner(), null, 'danger'],
     ],
     Edit: () => [
       ['Undo', () => doUndo(), K('Mod+Z'), !ed || !undoMgr.undoStack.length],
@@ -980,7 +980,7 @@ function roleChanged() {
   document.body.classList.toggle('viewer', !ed);
   $('viewOnly').hidden = ed;
   $('titleInput').readOnly = !ed;
-  $('shareBtn').hidden = !isOwner();
+  $('shareBtn').hidden = !isPresOwner();
   titleChanged();
   buildToolbar();
   bindNotes();
@@ -1080,13 +1080,13 @@ function drawThumbs() {
 // the first slide's picture is the presentation's cover in the library
 let thumbSaveT = 0, thumbSent = '';
 function saveThumbSoon() {
-  if (!isOwner() || !net.synced) return;
+  if (!isOwner() || !canEdit() || !net.synced) return;
   clearTimeout(thumbSaveT);
   thumbSaveT = setTimeout(() => saveThumbNow(), 4000);
 }
 // the library's picture of the presentation: its first slide, pictures and all
 async function saveThumbNow(keepalive) {
-  if (!isOwner() || !net.synced) return;
+  if (!isOwner() || !canEdit() || !net.synced) return;
   clearTimeout(thumbSaveT);
   const first = order()[0];
   if (!first) return;
@@ -1277,7 +1277,31 @@ function personMenu(p, anchor) {
     [following === p.cid ? 'Stop following' : 'Follow them', () => (following === p.cid ? stopFollow() : startFollow(p.cid))],
   ]);
 }
+function accountName() {
+  return new Promise((resolve) => {
+    const input = el('input', { type: 'text', value: PRES.me.name || '', maxlength: 40, placeholder: 'Your name' });
+    const cols = el('div', { class: 'iconRow' });
+    let color = PRES.me.color;
+    const draw = () => cols.replaceChildren(...PEOPLE_COLORS.map((c) => button('', () => { color = c; draw(); }, 'colorBtn' + (c === color ? ' on' : ''), { style: { background: c, outline: c === color ? '2px solid var(--fg)' : '' }, 'aria-label': c })));
+    draw();
+    const ok = async () => {
+      try {
+        const r = await fetch('/api/me', { method: 'PATCH', headers: Object.assign({ 'Content-Type': 'application/json' }, keyHeaders()), body: JSON.stringify({ name: input.value.trim(), color }) });
+        if (!r.ok) throw new Error(await r.text());
+        PRES.me = await r.json();
+        try { localStorage.setItem('pinotes.account', JSON.stringify(PRES.me)); } catch (e) { /* */ }
+        aw.setLocalStateField('user', { name: PRES.me.name, color: PRES.me.color });
+        peopleChanged();
+      } catch (e) { toast('That didn’t work: ' + e.message, 5000); }
+      resolve();
+    };
+    modal({ title: 'Your name', body: [el('p', { class: 'hint', text: 'It’s your Pi Notes name: everyone sees it next to what you do, in every presentation.' }), el('label', {}, 'Name', input), el('div', { class: 'lab hint', text: 'Your colour' }), cols],
+      enter: ok, buttons: [['Cancel', null], ['OK', ok, 'primary']], onclose: () => resolve() });
+  });
+}
 function askName(force) {
+  // with a key: the account's own name and colour (kept on the Pi; everyone sees the change)
+  if (PRES.key && PRES.me) return force ? accountName() : Promise.resolve();
   return new Promise((resolve) => {
     if (!force && prefs.name) { resolve(); return; }
     const input = el('input', { type: 'text', value: prefs.name || '', maxlength: 40, placeholder: 'Your name' });
@@ -1725,14 +1749,16 @@ async function api(path, opts) {
 async function newPresentation() {
   const t = await ask('New presentation', 'Title', 'Untitled presentation');
   if (t == null) return;
-  try { const p = await api('/api/pres', { method: 'POST', body: JSON.stringify({ title: t.trim() || 'Untitled presentation' }) }); location.href = '/slides.html#' + p.id; location.reload(); } catch (e) { toast(e.message, 5000); }
+  try { const p = await api('/api/pres', { method: 'POST', headers: keyHeaders(), body: JSON.stringify({ title: t.trim() || 'Untitled presentation' }) }); location.href = '/slides.html#' + p.id; location.reload(); } catch (e) { toast(e.message, 5000); }
 }
+// a copy of it as it is now, in this person's own library (from a link too, with their key)
 async function copyPresentation() {
   try {
     await flushUploads();
-    const p = await api('/api/pres', { method: 'POST', body: JSON.stringify({ title: 'Copy of ' + presTitle(), copy: PRES.pid }) });
-    toast('Copied: opening the copy…');
-    setTimeout(() => { location.href = '/slides.html#' + p.id; location.reload(); }, 600);
+    const mine = isPresOwner();
+    const p = await api('/api/pres', { method: 'POST', headers: keyHeaders(), body: JSON.stringify(Object.assign({ title: (mine ? 'Copy of ' : '') + presTitle(), copy: PRES.pid }, PRES.token ? { token: PRES.token } : {})) });
+    toast(mine ? 'Copied: opening the copy…' : 'Saved as yours: opening your copy…');
+    setTimeout(() => { location.href = (PAGE_KIND === 'design' ? '/design#' : '/slides.html#') + p.id; location.reload(); }, 600);
   } catch (e) { toast(e.message, 5000); }
 }
 async function renamePresentation() {
@@ -1749,12 +1775,34 @@ async function keepVersion() {
 }
 function linkOf(token) { return location.origin + '/s/' + token; }
 async function shareDialog() {
-  if (!isOwner()) { aboutSharing(); return; }
-  let st;
+  if (!isPresOwner()) { aboutSharing(); return; }
+  let st, mem = null;
   try { st = await api(presApi('/share')); } catch (e) { toast(e.message, 5000); return; }
+  try { mem = await api(presApi('/members')); } catch (e) { mem = null; }
   const body = el('div');
+  const setMember = async (uid, role) => { try { mem = await api(presApi('/members'), { method: 'PUT', body: JSON.stringify({ set: { [uid]: role } }) }); draw(); } catch (e) { toast(e.message, 5000); } };
+  const peopleCard = () => {
+    const card = el('div', { class: 'card' }, el('h3', { text: 'People' }), el('p', { class: 'hint', text: 'People with their own Pi Notes key find it in their library. Everyone in it sees who is there and what they change, live.' }));
+    const av = (u) => el('span', { class: 'pAvatar', style: { background: u.color }, text: (u.name || '?').trim().slice(0, 1).toUpperCase() });
+    card.append(el('div', { class: 'memberRow' }, av(mem.owner), el('span', { class: 'grow', text: mem.owner.name }), el('span', { class: 'hint', text: 'owner' })));
+    for (const m of mem.members) {
+      const s = el('select', {}, el('option', { value: 'edit', text: 'Can edit' }), el('option', { value: 'view', text: 'Can look' }));
+      s.value = m.role;
+      s.addEventListener('change', () => setMember(m.id, s.value));
+      card.append(el('div', { class: 'memberRow' }, av(m), el('span', { class: 'grow', text: m.name }), s, button('×', () => setMember(m.id, null), 'icon small', { 'aria-label': 'Take ' + m.name + ' out' })));
+    }
+    const inIt = new Set([mem.owner.id, ...mem.members.map((m) => m.id)]);
+    const rest = mem.people.filter((x) => !inIt.has(x.id));
+    if (rest.length) {
+      const who = el('select', {}, ...rest.map((x) => el('option', { value: x.id, text: x.name })));
+      const role = el('select', {}, el('option', { value: 'edit', text: 'Can edit' }), el('option', { value: 'view', text: 'Can look' }));
+      card.append(el('div', { class: 'memberRow add' }, who, role, button('Add', () => setMember(who.value, role.value), 'primary')));
+    } else if (mem.people.length <= 1) card.append(el('p', { class: 'hint', text: 'Nobody else has a key yet: the main key adds people in Pi Notes › Settings › People.' }));
+    return card;
+  };
   const draw = () => {
     body.replaceChildren(el('p', { class: 'hint', text: 'Anyone with a link opens only this presentation: never your notebooks or your other presentations. No key or account needed. Everyone sees the same slides change as they’re edited.' }));
+    if (mem) body.prepend(peopleCard());
     for (const [kind, title, what] of [['edit', 'Can edit', 'They can change everything in this presentation and present it.'], ['view', 'Can look', 'They see it change live, can present it and follow others, but can’t change it.']]) {
       const tok = st[kind];
       const card = el('div', { class: 'card' }, el('h3', { text: title }), el('p', { class: 'hint', text: what }));
@@ -1777,7 +1825,7 @@ function aboutSharing() {
   modal({ title: 'Working together', body: [
     el('p', { text: 'Everyone with this presentation open sees the same slides, and every change shows up for the others straight away.' }),
     el('p', { text: 'The coloured circles at the top are who’s here; tap one to go where they are or to follow them. While someone presents, you can follow along.' }),
-    el('p', { text: isOwner() ? 'Share gives links: one to edit, one to look. A link opens only this presentation.' : 'Your link opens only this presentation.' }),
+    el('p', { text: isPresOwner() ? 'Share adds people by name and gives links: one to edit, one to look. A link opens only this presentation.' : canCreateHere() ? 'Only its owner shares it. You can keep a copy of it as it is now: File › Save a copy as mine.' : 'Only its owner shares it.' }),
   ], buttons: [['OK', null, 'primary']] });
 }
 function aboutDialog() {

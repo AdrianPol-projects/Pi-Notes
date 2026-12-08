@@ -141,17 +141,20 @@ async function shareOrDownload(file) {
 const fileSafe = (s) => String(s || 'Presentation').replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 120) || 'Presentation';
 
 // ---- who is this -----------------------------------------------------------------------------------
-const PRES = { token: null, pid: null, role: null, key: '' };
+const PRES = { token: null, pid: null, role: null, key: '', me: null };
 {
   const m = /^\/s\/([A-Za-z0-9_-]{20,64})\/?$/.exec(location.pathname);
   if (m) PRES.token = m[1];
-  else {
-    PRES.pid = (location.hash.match(/^#([A-Za-z0-9_-]{6,64})/) || [])[1] || null;
-    try { PRES.key = localStorage.getItem(KEY_STORE) || ''; } catch (e) { PRES.key = ''; }
-  }
+  else PRES.pid = (location.hash.match(/^#([A-Za-z0-9_-]{6,64})/) || [])[1] || null;
+  // the key of this device (the main key or a person's own): on a link too, so they're there by their name
+  try { PRES.key = localStorage.getItem(KEY_STORE) || ''; } catch (e) { PRES.key = ''; }
+  try { PRES.me = JSON.parse(localStorage.getItem('pinotes.account') || 'null'); } catch (e) { PRES.me = null; }
   if (PRES.token) { try { PRES.pid = localStorage.getItem('pinotes.share.' + PRES.token) || null; } catch (e) { /* */ } }
 }
-const isOwner = () => !PRES.token;
+const isOwner = () => !PRES.token;                       // came from the library (with a key), not by a link
+const isPresOwner = () => PRES.role === 'owner';         // this presentation's owner (or the admin)
+const canCreateHere = () => !!(PRES.key && PRES.me && (PRES.me.admin || (PRES.me.perms && PRES.me.perms.create)));
+const keyHeaders = () => (PRES.key ? { Authorization: 'Bearer ' + PRES.key } : {});
 const canEdit = () => PRES.role !== 'view' && PRES.role != null;
 const authHeaders = () => ({ Authorization: 'Bearer ' + (PRES.token || PRES.key) });
 const presApi = (path) => '/api/pres/' + encodeURIComponent(PRES.pid) + path;
@@ -189,7 +192,7 @@ function connect() {
   net.ws = ws;
   setNetState('connecting');
   ws.onopen = () => {
-    ws.send(JSON.stringify(PRES.token ? { t: 'auth', token: PRES.token } : { t: 'auth', key: PRES.key, pres: PRES.pid }));
+    ws.send(JSON.stringify(PRES.token ? Object.assign({ t: 'auth', token: PRES.token }, PRES.key ? { key: PRES.key } : {}) : { t: 'auth', key: PRES.key, pres: PRES.pid }));
   };
   ws.onmessage = (e) => {
     if (typeof e.data === 'string') { onControl(JSON.parse(e.data)); return; }
@@ -230,6 +233,11 @@ function send(bytes) {
 function onControl(m) {
   if (m.t === 'hello') {
     PRES.role = m.role;
+    if (m.me) {
+      PRES.me = m.me;
+      try { localStorage.setItem('pinotes.account', JSON.stringify(m.me)); } catch (e) { /* */ }
+      aw.setLocalStateField('user', { name: m.me.name, color: m.me.color });
+    }
     if (PRES.token && m.pres) {
       if (PRES.pid && PRES.pid !== m.pres) { PRES.pid = m.pres; }
       PRES.pid = m.pres;
@@ -248,6 +256,12 @@ function onControl(m) {
     if (m.error === 'wait') { net.retry = 60000; return; }
     fatal(m.error);
   } else if (m.t === 'full') toast('This presentation is full: the change wasn’t kept', 5000);
+  else if (m.t === 'role') {             // the owner changed what this person may do: it applies now
+    const was = PRES.role;
+    PRES.role = m.role;
+    roleChanged();
+    if (was !== m.role) toast(m.role === 'view' ? 'You can only look at this now' : m.role === 'owner' ? 'This is yours now' : 'You can edit this now', 5000);
+  }
 }
 // a design opened on the slides page (or the other way round) moves to its own page
 const PAGE_KIND = document.body && document.body.dataset.kind === 'design' ? 'design' : 'slides';
@@ -309,6 +323,7 @@ function fatal(kind) {
     gone: ['This presentation was deleted', 'It isn’t on the Pi any more.'],
     key: ['Open Pi Notes first', 'This device doesn’t have the Pi Notes key yet. Open Pi Notes, enter the key, then open the presentation again.'],
     nopres: ['No presentation chosen', 'Open a presentation from the Pi Notes library.'],
+    noaccess: ['You haven’t been added to this one', 'Ask its owner to add you (in Share › People), or to send you a link.'],
   }[kind] || ['Something went wrong', String(kind)];
   if (PRES.token && (kind === 'link' || kind === 'link-off' || kind === 'gone')) {
     // the link is over: what this device kept of it goes too
@@ -2069,8 +2084,9 @@ async function boot() {
   if (idb) {
     idb.whenSynced.then(() => { if (!net.synced && slidesMap.size) afterLoad(); }).catch(() => {});
   }
-  aw.setLocalState({ user: { name: prefs.name || (isOwner() ? 'Owner' : 'Guest'), color: prefs.color }, slide: null, sel: [] });
-  if (PRES.token && !prefs.name && typeof askName === 'function') await askName();
+  const me = PRES.key && PRES.me;          // a key: there by the account's name (the Pi says so too)
+  aw.setLocalState({ user: me ? { name: me.name, color: me.color } : { name: prefs.name || (isOwner() ? 'Owner' : 'Guest'), color: prefs.color }, slide: null, sel: [] });
+  if (PRES.token && !me && !prefs.name && typeof askName === 'function') await askName();
   connect();
   window.addEventListener('resize', () => { if (fitZoom) layoutStage(); });
   try { await document.fonts.ready; viewsChangedAll(); } catch (e) { /* */ }

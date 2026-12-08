@@ -14,19 +14,22 @@ Storage (DATA_DIR/pres/<id>/):
 Deleted presentations move to DATA_DIR/pres-trash/<id>/ and can come back (DELETE ?forever=1 there ends them).
 
 Who can do what:
-  the owner (the notes key)  everything, every presentation
+  the admin (the main key)   everything, every presentation
+  an account (accounts.py)   its own presentations (meta "owner": its id) as their owner; the ones it is
+                             added to (meta "members": {id: "edit" | "view"}) to edit or to look
   an edit link (/s/<token>)  this presentation only: see it, change it, add pictures
   a view link                this presentation only: see it
-A link never opens anything else: no notebooks, no other presentation, no other file.
+A link never opens anything else: no notebooks, no other presentation, no other file. Someone with
+an account who opens a link is there by their account's name (and can keep a copy of it).
 
 The WebSocket speaks y-protocols (the format of y-websocket): binary frames [0 sync][step 0/1/2]
 and [1 awareness]. The first frame is JSON: {"t":"auth","key":...,"pres":id} or {"t":"auth",
-"token":...}; the server answers {"t":"hello","role":...} and then syncs.
+"token":...[, "key":...]}; the server answers {"t":"hello","role":...,"me":account} and then syncs.
+If someone's rights change while they're in, they get {"t":"role","role":...} (or are shown the door).
 """
 
 import asyncio
 import hashlib
-import hmac
 import json
 import os
 import re
@@ -38,6 +41,8 @@ from pathlib import Path
 
 from aiohttp import web, WSMsgType
 from pycrdt import Doc, Map
+
+import accounts
 
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,64}$")
@@ -127,18 +132,48 @@ def _limit(ip):
     return times, now
 
 
-def resolve(ip, key=None, token=None, pid=None):
-    """The role of a key or link: ("owner", pid), ("edit"|"view", its pid) - or None (counted)."""
+RANK = {None: -1, "view": 0, "edit": 1, "owner": 2}
+
+
+def best(a, b):
+    return a if RANK[a] >= RANK[b] else b
+
+
+def meta_of(pid):
+    return read_meta(pres_dir(pid)) or read_meta(trash_dir(pid))
+
+
+def pres_role(acct, pid, meta=None):
+    """What an account may do with a presentation: "owner", "edit", "view" or None."""
+    if not acct:
+        return None
+    meta = meta or meta_of(pid)
+    if not meta:
+        return None
+    if acct["admin"] or (meta.get("owner") and meta.get("owner") == acct["id"]):
+        return "owner"
+    r = (meta.get("members") or {}).get(acct["id"])
+    return r if r in ("edit", "view") else None
+
+
+def who(ip, key=None, token=None, pid=None):
+    """(role, pid, account, link role) for a key and/or a link. Wrong keys and links are counted."""
     times, now = _limit(ip)
-    owner_key = ctx["key"]
-    if key and owner_key and hmac.compare_digest(key.encode(), owner_key.encode()):
-        return "owner", pid
-    if token and TOKEN_RE.match(token):
-        hit = TOKENS.get(token)
+    acct = accounts.identify(key) if key else None
+    bad = bool(key) and not acct
+    link = None
+    if token:
+        hit = TOKENS.get(token) if TOKEN_RE.match(token) else None
         if hit and (pid is None or hit[0] == pid):
-            return hit[1], hit[0]
-    times.append(now)
-    return None
+            link, pid = hit[1], hit[0]
+        else:
+            bad = True
+    role = link
+    if acct and pid:
+        role = best(role, pres_role(acct, pid))
+    if bad:
+        times.append(now)
+    return role, pid, acct, link
 
 
 def bearer(request):
@@ -146,24 +181,121 @@ def bearer(request):
     return auth[7:] if auth.startswith("Bearer ") else ""
 
 
-def auth(request, pid, need="view"):
-    """For a request about presentation pid: the role, or 401. need: view < edit < owner."""
-    given = bearer(request)
-    got = resolve(ctx["client_ip"](request), key=given, token=given, pid=pid)
-    if not got:
-        raise web.HTTPUnauthorized(text="Wrong key or link")
-    role = got[0]
-    rank = {"view": 0, "edit": 1, "owner": 2}
-    if rank[role] < rank[need]:
-        raise web.HTTPForbidden(text="This link can only look")
-    return role
-
-
-def owner(request):
-    given = bearer(request)
-    got = resolve(ctx["client_ip"](request), key=given)
-    if not got:
+def account(request):
+    """The account of the request's key, or 401."""
+    times, now = _limit(ctx["client_ip"](request))
+    acct = accounts.identify(bearer(request))
+    if not acct:
+        times.append(now)
         raise web.HTTPUnauthorized(text="Wrong key")
+    return acct
+
+
+def auth(request, pid, need="view"):
+    """For a request about presentation pid (a key or a link): (role, account or None), or 401/403."""
+    times, now = _limit(ctx["client_ip"](request))
+    given = bearer(request)
+    acct = accounts.identify(given) if given else None
+    role = None
+    if acct:
+        role = pres_role(acct, pid)
+    elif given and TOKEN_RE.match(given):
+        hit = TOKENS.get(given)
+        if hit and hit[0] == pid:
+            role = hit[1]
+    if not acct and role is None:
+        times.append(now)
+        raise web.HTTPUnauthorized(text="Wrong key or link")
+    if role is None:
+        raise web.HTTPForbidden(text="You haven't been added to this one")
+    if RANK[role] < RANK[need]:
+        raise web.HTTPForbidden(text="Only its owner can do that" if need == "owner" else "You can only look at this one")
+    return role, acct
+
+
+def online_ids():
+    """The accounts that have a presentation open now."""
+    return {c.acct["id"] for room in ROOMS.values() for c in room.conns if c.acct}
+
+
+def access_of(uid):
+    """{presentation id: role} for an account (the ones it owns and the ones it was added to)."""
+    out = {}
+    root = data_dir() / "pres"
+    for d in (root.iterdir() if root.exists() else []):
+        meta = read_meta(d)
+        if not meta:
+            continue
+        if meta.get("owner") == uid:
+            out[meta["id"]] = "owner"
+        elif (meta.get("members") or {}).get(uid) in ("edit", "view"):
+            out[meta["id"]] = meta["members"][uid]
+    return out
+
+
+def recheck(pid):
+    """After a change of who may do what: everyone in the room gets their new role (or the door)."""
+    room = ROOMS.get(pid)
+    if not room:
+        return
+    meta = meta_of(pid)
+    for c in list(room.conns):
+        if not c.acct:
+            continue
+        if c.acct["id"] != "admin":
+            fresh = accounts.user(c.acct["id"])
+            c.acct = accounts.public(fresh) if fresh and not fresh.get("disabled") else None
+        role = best(c.link, pres_role(c.acct, pid, meta)) if c.acct else c.link
+        if role is None:
+            c.send({"t": "error", "error": "noaccess"})
+            c.closed = True
+            asyncio.ensure_future(c.ws.close(code=4403))
+        elif role != c.role:
+            c.role = role
+            c.send({"t": "role", "role": role})
+
+
+def account_changed(uid, why):
+    for pid, room in list(ROOMS.items()):
+        if not any(c.acct and c.acct["id"] == uid for c in room.conns):
+            continue
+        if why in ("key", "deleted", "disabled"):
+            for c in list(room.conns):
+                if c.acct and c.acct["id"] == uid:
+                    if c.link:                  # still in by the link, as a guest
+                        c.acct = None
+                        if c.role != c.link:
+                            c.role = c.link
+                            c.send({"t": "role", "role": c.link})
+                        continue
+                    c.send({"t": "error", "error": "noaccess"})
+                    c.closed = True
+                    asyncio.ensure_future(c.ws.close(code=4403))
+        else:
+            if uid == "admin":
+                for c in room.conns:
+                    if c.acct and c.acct["id"] == "admin":
+                        c.acct = accounts.public(None, admin=True)
+            recheck(pid)
+
+
+def forget_user(uid):
+    """An account is gone: its presentations become the admin's, and it leaves the others."""
+    root = data_dir()
+    for top in ("pres", "pres-trash"):
+        for d in ((root / top).iterdir() if (root / top).exists() else []):
+            meta = read_meta(d)
+            if not meta:
+                continue
+            ch = False
+            if meta.get("owner") == uid:
+                meta["owner"] = None
+                ch = True
+            if uid in (meta.get("members") or {}):
+                del meta["members"][uid]
+                ch = True
+            if ch:
+                write_meta(d, meta)
 
 
 # ---- y-protocols -------------------------------------------------------------------------------
@@ -228,10 +360,12 @@ def parse_awareness(data):
 # ---- a presentation while it is open ---------------------------------------------------------------
 
 class Conn:
-    def __init__(self, ws, role, token):
+    def __init__(self, ws, role, token, acct=None, link=None):
         self.ws = ws
         self.role = role
         self.token = token
+        self.acct = acct                   # the account (public view) when a key came, else None
+        self.link = link                   # the role its link gives (None: in by the key)
         self.cids = set()                  # awareness client ids this connection speaks for
         self.queue = asyncio.Queue()
         self.queued = 0
@@ -284,6 +418,7 @@ class Room:
         self.hist_changed = False          # since the last history copy
         self.unload = None
         self.aw = {}                       # awareness client id -> [clock, state json, conn]
+        self.last_by = None                # the name of who changed it last
         self.load()
 
     def load(self):
@@ -426,6 +561,8 @@ class Room:
             return
         title, slides = self.info()
         meta.update(title=title or meta.get("title", ""), slides=slides, updated=int(time.time() * 1000))
+        if self.last_by:
+            meta["lastBy"] = self.last_by
         try:    # a design that was resized: the library shows its new shape
             size = self.doc.get("meta", type=Map).get("size")
             if size is not None and not isinstance(size, (str, bytes)):
@@ -489,11 +626,14 @@ class Room:
                 if not isinstance(s, dict):
                     continue
                 user = s.get("user") if isinstance(s.get("user"), dict) else {}
-                name = str(user.get("name") or "Guest")[:40]
-                color = str(user.get("color") or "")
-                if not re.match(r"^#[0-9a-fA-F]{6}$", color):
-                    color = "#7a7f8c"
-                s["user"] = {"name": name, "color": color, "role": conn.role}
+                if conn.acct:                  # an account is there by its own name: nobody can pass for it
+                    s["user"] = {"name": conn.acct["name"], "color": conn.acct["color"], "role": conn.role, "uid": conn.acct["id"]}
+                else:
+                    name = str(user.get("name") or "Guest")[:40]
+                    color = str(user.get("color") or "")
+                    if not re.match(r"^#[0-9a-fA-F]{6}$", color):
+                        color = "#7a7f8c"
+                    s["user"] = {"name": name, "color": color, "role": conn.role, "guest": True}
                 state = json.dumps(s, separators=(",", ":"))
             except ValueError:
                 continue
@@ -571,28 +711,29 @@ async def ws_handler(request):
     pid = hello.get("pres")
     if pid is not None and not ID_RE.match(str(pid)):
         pid = None
+    key = hello.get("key") if isinstance(hello.get("key"), str) else None
+    token = hello.get("token") if isinstance(hello.get("token"), str) else None
     try:
-        got = resolve(ip, key=hello.get("key"), token=hello.get("token"), pid=pid)
+        role, pid, acct, link = who(ip, key=key, token=token, pid=pid)
     except web.HTTPTooManyRequests:
         await ws.send_json({"t": "error", "error": "wait"})
         await ws.close(code=4429)
         return ws
-    if not got or not got[1]:
-        await ws.send_json({"t": "error", "error": "link"})
-        await ws.close(code=4401)
+    if role is None or not pid:
+        why = "noaccess" if acct and pid else "link" if token or not key else "key"
+        await ws.send_json({"t": "error", "error": why})
+        await ws.close(code=4401 if why != "noaccess" else 4403)
         return ws
-    role, pid = got
     room = room_for(pid)
     if room is None:
         await ws.send_json({"t": "error", "error": "gone"})
         await ws.close(code=4404)
         return ws
-    token = hello.get("token") if role != "owner" else None
-    conn = Conn(ws, role, token)
+    conn = Conn(ws, role, token if link else None, acct, link)
     room.join(conn)
     try:
         title, slides = room.info()
-        conn.send({"t": "hello", "role": role, "pres": pid, "title": title, "full": room.size > MAX_DOC})
+        conn.send({"t": "hello", "role": role, "pres": pid, "title": title, "full": room.size > MAX_DOC, "me": acct})
         conn.send(sync_msg(0, room.doc.get_state()))
         if room.aw:
             conn.send(awareness_msg([(cid, v[0], v[1]) for cid, v in room.aw.items()]))
@@ -618,14 +759,15 @@ async def ws_handler(request):
                     if step == 0:               # their state: send what they miss
                         conn.send(sync_msg(1, room.doc.get_update(payload)))
                     elif step in (1, 2):
-                        if role == "view":
+                        if conn.role == "view":
                             continue
-                        if role != "owner" and room.size > MAX_DOC:
+                        if conn.role != "owner" and room.size > MAX_DOC:
                             conn.send({"t": "full"})
                             continue
                         if len(payload) > MAX_UPDATE or not room.apply(payload):
                             conn.send({"t": "refused"})
                             continue
+                        room.last_by = conn.acct["name"] if conn.acct else "a guest"
                         room.broadcast(sync_msg(2, payload), conn)
                 elif kind == 1:
                     payload, i = read_bytes(data, i)
@@ -639,27 +781,60 @@ async def ws_handler(request):
 
 # ---- REST ----------------------------------------------------------------------------------------
 
-def summary(d, deleted=False):
-    meta = read_meta(d)
+def live_people(pid):
+    """Who has it open now: [{name, color}] (each account once)."""
+    room = ROOMS.get(pid)
+    if not room:
+        return []
+    out, seen = [], set()
+    for clock, state, conn in room.aw.values():
+        try:
+            u = json.loads(state).get("user") or {}
+        except (ValueError, AttributeError):
+            continue
+        k = u.get("uid") or u.get("name")
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append({"name": u.get("name") or "Guest", "color": u.get("color") or "#7a7f8c", "guest": bool(u.get("guest"))})
+    return out
+
+
+def summary(d, deleted=False, acct=None, meta=None):
+    meta = meta or read_meta(d)
     if not meta:
         return None
-    return {
+    out = {
         "id": meta["id"], "title": meta.get("title", ""), "created": meta.get("created", 0),
         "updated": meta.get("updated", 0), "slides": meta.get("slides", 0), "deleted": deleted,
         "thumb": (d / "thumb.jpg").exists(), "edit": bool(meta.get("edit")), "view": bool(meta.get("view")),
         "kind": meta.get("kind", "slides"), "size": meta.get("size"),
+        "owner": meta.get("owner") or "admin", "ownerName": accounts.name_of(meta.get("owner")),
+        "members": len(meta.get("members") or {}), "lastBy": meta.get("lastBy"),
     }
+    if acct:
+        out["role"] = pres_role(acct, meta["id"], meta)
+    return out
 
 
 async def api_list(request):
-    owner(request)
+    """The presentations this key may open: all of them for the admin; for an account its own and
+    the ones it was added to (and its own deleted ones)."""
+    acct = account(request)
     out = []
     for root, deleted in ((data_dir() / "pres", False), (data_dir() / "pres-trash", True)):
         if root.exists():
             for d in sorted(root.iterdir()):
-                s = summary(d, deleted)
-                if s:
-                    out.append(s)
+                meta = read_meta(d)
+                if not meta:
+                    continue
+                role = pres_role(acct, meta["id"], meta)
+                if not role or (deleted and role != "owner"):
+                    continue
+                s = summary(d, deleted, acct, meta)
+                if not deleted:
+                    s["live"] = live_people(meta["id"])
+                out.append(s)
     return web.json_response({"presentations": out})
 
 
@@ -671,7 +846,10 @@ def new_id():
 
 
 async def api_create(request):
-    owner(request)
+    """A new presentation (or a copy of one this key or a link {token} opens) that the account owns."""
+    acct = account(request)
+    if not acct["perms"]["create"]:
+        raise web.HTTPForbidden(text="This key can't make presentations")
     try:
         body = await request.json()
     except ValueError:
@@ -692,6 +870,14 @@ async def api_create(request):
         src = valid_pid(str(src))
         if not pres_dir(src).exists():
             raise web.HTTPNotFound(text="No such presentation")
+        can = pres_role(acct, src)
+        tok = body.get("token")
+        if not can and isinstance(tok, str) and TOKEN_RE.match(tok):
+            hit = TOKENS.get(tok)
+            if hit and hit[0] == src:
+                can = hit[1]
+        if not can:
+            raise web.HTTPForbidden(text="You can't open that one")
         room = ROOMS.get(src)
         if room:
             room.flush()
@@ -705,7 +891,8 @@ async def api_create(request):
         src_meta = read_meta(pres_dir(src)) or {}
         kind = src_meta.get("kind", "slides")
         size = size or src_meta.get("size")
-    write_meta(d, {"id": pid, "title": title, "created": now, "updated": now, "slides": 0, "edit": None, "view": None, "kind": kind, "size": size})
+    write_meta(d, {"id": pid, "title": title, "created": now, "updated": now, "slides": 0, "edit": None, "view": None, "kind": kind, "size": size,
+                   "owner": None if acct["admin"] else acct["id"], "members": {}})
     room = room_for(pid)
 
     def set_title(doc):
@@ -720,12 +907,12 @@ async def api_create(request):
     room.compact()
     if not room.conns:
         room.close()
-    return web.json_response(summary(d))
+    return web.json_response(summary(d, False, acct))
 
 
 async def api_rename(request):
-    owner(request)
     pid = valid_pid(request.match_info["id"])
+    auth(request, pid, "edit")
     body = await request.json()
     title = str(body.get("title") or "").strip()[:200] if isinstance(body, dict) else ""
     if not title:
@@ -745,8 +932,8 @@ async def api_rename(request):
 
 
 async def api_delete(request):
-    owner(request)
     pid = valid_pid(request.match_info["id"])
+    auth(request, pid, "owner")
     d = pres_dir(pid)
     if request.query.get("forever") == "1":
         # only one already in the deleted ones goes for good
@@ -772,8 +959,8 @@ async def api_delete(request):
 
 
 async def api_restore(request):
-    owner(request)
     pid = valid_pid(request.match_info["id"])
+    auth(request, pid, "owner")
     if not trash_dir(pid).exists():
         raise web.HTTPNotFound(text="Not in the deleted ones")
     if pres_dir(pid).exists():
@@ -785,8 +972,8 @@ async def api_restore(request):
 
 
 async def api_share_get(request):
-    owner(request)
     pid = valid_pid(request.match_info["id"])
+    auth(request, pid, "owner")
     meta = read_meta(pres_dir(pid))
     if not meta:
         raise web.HTTPNotFound(text="No such presentation")
@@ -795,8 +982,8 @@ async def api_share_get(request):
 
 async def api_share_set(request):
     """{kind: "edit"|"view", action: "new"|"off"}: a new link (the old one stops working) or none."""
-    owner(request)
     pid = valid_pid(request.match_info["id"])
+    auth(request, pid, "owner")
     body = await request.json()
     kind, action = body.get("kind"), body.get("action")
     if kind not in ("edit", "view") or action not in ("new", "off"):
@@ -831,8 +1018,8 @@ async def api_thumb_put(request):
 
 
 async def api_thumb_get(request):
-    owner(request)
     pid = valid_pid(request.match_info["id"])
+    auth(request, pid, "view")
     for d in (pres_dir(pid), trash_dir(pid)):
         if (d / "thumb.jpg").exists():
             resp = web.FileResponse(d / "thumb.jpg")
@@ -842,8 +1029,8 @@ async def api_thumb_get(request):
 
 
 async def api_versions(request):
-    owner(request)
     pid = valid_pid(request.match_info["id"])
+    auth(request, pid, "owner")
     room = ROOMS.get(pid)
     if room:
         room.flush()
@@ -856,8 +1043,8 @@ async def api_versions(request):
 
 
 async def api_version_get(request):
-    owner(request)
     pid = valid_pid(request.match_info["id"])
+    auth(request, pid, "owner")
     t = request.match_info["t"]
     if not t.isdigit():
         raise web.HTTPBadRequest(text="Bad version")
@@ -869,8 +1056,8 @@ async def api_version_get(request):
 
 async def api_snapshot(request):
     """Keep the current state as a version now (before a restore, or when asked)."""
-    owner(request)
     pid = valid_pid(request.match_info["id"])
+    auth(request, pid, "owner")
     room = room_for(pid)
     if room is None:
         raise web.HTTPNotFound(text="No such presentation")
@@ -879,6 +1066,55 @@ async def api_snapshot(request):
     if not room.conns and not room.unload:
         room.unload = asyncio.get_event_loop().call_later(60, room.close)
     return web.json_response({"ok": True})
+
+
+# ---- who is in a presentation (accounts added to it by the admin or its owner) -------------------------
+
+def members_view(meta):
+    people = {p["id"]: p for p in accounts.people()}
+    out = []
+    for uid, role in (meta.get("members") or {}).items():
+        p = people.get(uid)
+        if p and role in ("edit", "view"):
+            out.append(dict(p, role=role))
+    own = meta.get("owner") or "admin"
+    o = people.get(own) or {"id": own, "name": accounts.name_of(own), "color": "#7a7f8c"}
+    return {"owner": o, "members": out, "people": list(people.values())}
+
+
+async def api_members_get(request):
+    pid = valid_pid(request.match_info["id"])
+    auth(request, pid, "owner")
+    meta = read_meta(pres_dir(pid))
+    if not meta:
+        raise web.HTTPNotFound(text="No such presentation")
+    return web.json_response(members_view(meta))
+
+
+async def api_members_put(request):
+    """{set: {account id: "edit" | "view" | null}}: add people, change what they may do, or take them out."""
+    pid = valid_pid(request.match_info["id"])
+    auth(request, pid, "owner")
+    body = await request.json()
+    changes = body.get("set") if isinstance(body, dict) else None
+    if not isinstance(changes, dict) or len(changes) > 500:
+        raise web.HTTPBadRequest(text="Say who")
+    d = pres_dir(pid)
+    meta = read_meta(d)
+    if not meta:
+        raise web.HTTPNotFound(text="No such presentation")
+    members = dict(meta.get("members") or {})
+    for uid, role in changes.items():
+        if not isinstance(uid, str) or not accounts.user(uid) or uid == meta.get("owner"):
+            continue
+        if role in ("edit", "view"):
+            members[uid] = role
+        else:
+            members.pop(uid, None)
+    meta["members"] = members
+    write_meta(d, meta)
+    recheck(pid)
+    return web.json_response(members_view(meta))
 
 
 IMAGE_TYPES = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF87a", "image/gif"), (b"GIF89a", "image/gif"))
@@ -947,9 +1183,11 @@ async def api_asset_put(request):
 
 
 async def api_asset_from_notes(request):
-    """The owner puts a notebook's picture in a presentation without sending it again."""
-    owner(request)
+    """Someone with notebooks puts one of their pictures in a presentation without sending it again."""
     pid = valid_pid(request.match_info["id"])
+    role, acct = auth(request, pid, "edit")
+    if not acct or not acct["perms"]["notes"]:
+        raise web.HTTPForbidden(text="No notebooks with this key")
     h = request.match_info["hash"]
     path = asset_file(pid, h)
     src = data_dir() / "assets" / h
@@ -1008,6 +1246,7 @@ async def design_page(request):
 
 def setup(app, *, data_dir_path, key, failures, client_ip, static_dir):
     ctx.update(data_dir=Path(data_dir_path), key=key, failures=failures, client_ip=client_ip, static_dir=Path(static_dir))
+    accounts.on_change(account_changed)
     for d in ("pres", "pres-trash"):
         (ctx["data_dir"] / d).mkdir(parents=True, exist_ok=True)
     r = app.router
@@ -1019,6 +1258,8 @@ def setup(app, *, data_dir_path, key, failures, client_ip, static_dir):
     r.add_post("/api/pres/{id}/restore", api_restore)
     r.add_get("/api/pres/{id}/share", api_share_get)
     r.add_post("/api/pres/{id}/share", api_share_set)
+    r.add_get("/api/pres/{id}/members", api_members_get)
+    r.add_put("/api/pres/{id}/members", api_members_put)
     r.add_get("/api/pres/{id}/thumb", api_thumb_get)
     r.add_put("/api/pres/{id}/thumb", api_thumb_put)
     r.add_get("/api/pres/{id}/versions", api_versions)

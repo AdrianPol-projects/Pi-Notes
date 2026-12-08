@@ -350,3 +350,9 @@ a { color: var(--accent); }
 .fxGrid button { flex-direction: column; gap: 1px; padding: 3px 2px; min-height: 0; background: var(--hover); font-size: 11px; font-weight: 500; }
 .fxGrid button canvas { width: 60px; height: 30px; }
 .fxGrid button.on { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* people in a presentation (accounts) */
+.memberRow { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid var(--border); }
+.memberRow .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memberRow select { width: auto; }
+.memberRow.add select:first-child { flex: 1; }
+.pAvatar { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; color: #fff; font-weight: 700; font-size: 12px; flex: none; }

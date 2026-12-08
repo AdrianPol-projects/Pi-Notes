@@ -58,7 +58,7 @@ const SHAPES = { line: '╱ Line', arrow: '→ Arrow', rect: '▭ Box', ellipse:
 
 // ---- Rnote's stroke engine (rnote-compose, GPL-3.0-or-later, by The Rnote Authors), built for the
 // browser as WebAssembly (ink/, see ../ink): the pens build and draw strokes the way Rnote does.
-const INK_VERSION = '20261208b';
+const INK_VERSION = '20261208d';
 let ink = null;
 const inkReady = import('./ink/pinotes_ink.js?v=' + INK_VERSION).then(async (m) => {
   await m.default({ module_or_path: 'ink/pinotes_ink_bg.wasm?v=' + INK_VERSION });
@@ -199,6 +199,17 @@ function safeJSON(s) { try { return JSON.parse(s); } catch (e) { return null; } 
 function getKey() { try { return localStorage.getItem(KEY_STORE) || ''; } catch (e) { return ''; } }
 function setKey(k) { try { k ? localStorage.setItem(KEY_STORE, k) : localStorage.removeItem(KEY_STORE); } catch (e) { /* */ } }
 
+// who the key belongs to: { id, name, color, admin, perms: { notes, create } }. The main key is the admin;
+// other keys are people the admin added. Each person's notebooks are kept apart on this device too.
+const ACCOUNT_STORE = 'pinotes.account';
+let account = safeJSON((() => { try { return localStorage.getItem(ACCOUNT_STORE); } catch (e) { return null; } })());
+function setAccount(a) { account = a || null; try { a ? localStorage.setItem(ACCOUNT_STORE, JSON.stringify(a)) : localStorage.removeItem(ACCOUNT_STORE); } catch (e) { /* */ } }
+const acctId = () => (account && !account.admin && account.id) || '';
+const isAdmin = () => !account || !!account.admin;
+const canNotes = () => isAdmin() || !!(account.perms && account.perms.notes);
+const canCreate = () => isAdmin() || !!(account.perms && account.perms.create);
+const myId = () => (account ? account.id : 'admin');
+
 // ---- IndexedDB -------------------------------------------------------------------------------------
 // notebooks: { id, nb, rev (server revision it is based on), dirty, deleted, updated }
 // assets:    { h (sha256), blob, up (on the Pi) }
@@ -207,7 +218,7 @@ let dbPromise;
 function db() {
   if (!dbPromise) {
     dbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open('pinotes', 2);
+      const req = indexedDB.open(acctId() ? 'pinotes-' + acctId() : 'pinotes', 2);
       req.onupgradeneeded = () => {
         const d = req.result;
         if (!d.objectStoreNames.contains('notebooks')) d.createObjectStore('notebooks', { keyPath: 'id' });
@@ -325,7 +336,7 @@ function fixPage(p) {             // notebooks from older versions
 
 // ---- folders: { rev (on the Pi), list: [{ id, name, created }], dirty, gone: [ids deleted here] }
 
-const FOLDERS_STORE = 'pinotes.folders';
+const FOLDERS_STORE = 'pinotes.folders' + (acctId() ? '.' + acctId() : '');
 const folders = Object.assign({ rev: 0, list: [], dirty: false, gone: [] }, safeJSON(localStorage.getItem(FOLDERS_STORE)) || {});
 function saveFolders() { try { localStorage.setItem(FOLDERS_STORE, JSON.stringify(folders)); } catch (e) { /* */ } }
 const folderById = (id) => folders.list.find((f) => f.id === id);
@@ -405,6 +416,11 @@ async function runSync() {
   sync.busy = true;
   sync.setState('busy', 'Syncing…');
   try {
+    if (!canNotes()) {                    // a key with presentations only: nothing to sync here
+      sync.lastOk = now();
+      sync.setState('ok', 'Connected');
+      return;
+    }
     await flushSave();
     let changedShelf = await syncFolders();
     const { notebooks: remote } = await api('GET', 'api/notebooks');
@@ -664,20 +680,35 @@ $('keyForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const k = $('keyInput').value.trim();
   $('keyError').textContent = '';
+  let me = null;
   try {
     const res = await fetch('api/check', { headers: { Authorization: 'Bearer ' + k }, cache: 'no-store' });
     if (res.status === 401) { $('keyError').textContent = 'That key is not right.'; return; }
     if (res.status === 429) { $('keyError').textContent = 'Too many tries. Wait a minute.'; return; }
     if (!res.ok) throw new Error();
+    me = (await res.json()).me || null;
   } catch (err) {
     $('keyError').textContent = 'The Pi can’t be reached. Try again when online.';
     return;
   }
+  const was = myId();
   setKey(k);
+  setAccount(me);
   $('keyInput').value = '';
+  if (me && me.id !== was) { location.reload(); return; }     // another person: their own notebooks
   openLibrary();
   scheduleSync(0);
 });
+// who this key is now (names and permissions can change on the Pi)
+async function refreshMe() {
+  if (!getKey() || !navigator.onLine) return;
+  let me;
+  try { me = await api('GET', 'api/me'); } catch (e) { return; }
+  const was = myId(), before = JSON.stringify(account);
+  setAccount(me);
+  if (me.id !== was) { location.reload(); return; }
+  if (JSON.stringify(me) !== before) { presLib.list = null; if (!$('libraryView').hidden) renderShelf(); }
+}
 $('keyOffline').addEventListener('click', () => openLibrary());
 
 // ---- library -----------------------------------------------------------------------------------
@@ -695,10 +726,16 @@ async function renderShelf() {
   const all = (await dbAll()).filter((r) => !r.deleted);
   if (ticket !== shelfRender) return;          // a newer redraw is on its way
   if (prefs.folder && prefs.folder !== 'none' && prefs.folder !== 'pres' && prefs.folder !== 'design' && prefs.folder !== 'star' && !prefs.folder.startsWith('tag:') && !folderById(prefs.folder)) prefs.folder = '';
+  if (!canNotes() && prefs.folder !== 'pres' && prefs.folder !== 'design') prefs.folder = 'pres';
   renderFolders(all);
   const isDesign = prefs.folder === 'design';
   const isPres = prefs.folder === 'pres' || isDesign;
   document.body.classList.toggle('presMode', isPres);
+  document.body.classList.toggle('noNotes', !canNotes());
+  $('newNotebook').hidden = isPres && !canCreate();
+  $('importBtn').hidden = isPres && !canCreate();
+  $('shareHelp').hidden = !canNotes();
+  renderWho();
   $('newNotebook').textContent = isDesign ? 'New design' : isPres ? 'New presentation' : 'New notebook';
   document.querySelector('#libraryView .barTitle').textContent = isDesign ? 'Designs' : isPres ? 'Presentations' : 'Notebooks';
   $('search').placeholder = isDesign ? 'Search designs' : isPres ? 'Search presentations' : 'Search notebooks';
@@ -745,10 +782,11 @@ function renderFolders(all) {
     }
     box.append(b);
   };
-  row('', 'All notebooks', all.length);
+  if (canNotes()) row('', 'All notebooks', all.length);
   row('pres', '▶︎ Presentations', presLib.list ? presLib.list.filter((p) => !p.deleted && p.kind !== 'design').length : '·');
   row('design', '✦ Designs', presLib.list ? presLib.list.filter((p) => !p.deleted && p.kind === 'design').length : '·');
   if (!presLib.list && !presLib.loading) loadPresentations().then(() => { if (!$('libraryView').hidden) renderFolders(all); });
+  if (!canNotes()) return;
   const starred = count((r) => r.nb.star);
   if (starred) row('star', '★ Starred', starred);
   box.append(el('div', { class: 'shead' }, 'Folders'));
@@ -911,9 +949,17 @@ function presCard(p) {
   if (p.kind === 'design' && p.size) { pic.classList.add('designBook'); pic.style.aspectRatio = p.size[0] + ' / ' + p.size[1]; if (p.size[1] > p.size[0]) pic.classList.add('tall'); }
   const shared = p.edit || p.view;
   const when = p.updated ? new Date(p.updated * (p.updated < 1e12 ? 1000 : 1)).toLocaleDateString() : '';
+  // who is in it now, whose it is, and what this key may do with it
+  if (p.live && p.live.length) pic.append(el('span', { class: 'liveDots', title: p.live.map((u) => u.name).join(', ') + ' in it now' }, ...p.live.slice(0, 5).map((u) => avatar(u, 'small'))));
+  const tags = [];
+  if (p.owner && p.owner !== myId()) tags.push(el('span', { class: 'roleTag' }, 'by ' + (p.ownerName || 'someone')));
+  if (p.role === 'view') tags.push(el('span', { class: 'roleTag look' }, 'can look'));
+  else if (p.role === 'edit' && p.owner !== myId()) tags.push(el('span', { class: 'roleTag' }, 'can edit'));
+  if (p.members && (p.role === 'owner')) tags.push(el('span', { class: 'roleTag', title: 'People you added' }, '👥︎ ' + p.members));
   const card = el('div', { class: 'card presCard', role: 'button', tabindex: '0', 'aria-label': p.title || 'Presentation' },
     pic,
     el('div', { class: 'cardTitle' }, p.title || 'Untitled presentation'),
+    tags.length ? el('div', { class: 'roleTags' }, ...tags) : null,
     el('div', { class: 'cardMeta' },
       el('span', { class: 'meta' }, (p.slides || 0) + (p.kind === 'design' ? (p.slides === 1 ? ' page' : ' pages') : (p.slides === 1 ? ' slide' : ' slides')) + (when ? ' · ' + when : ''), shared ? el('span', { class: 'sharedMark', title: p.edit ? 'Anyone with the link can edit' : 'Anyone with the link can look' }, p.edit ? ' · shared' : ' · shared to look') : null),
       menu));
@@ -934,7 +980,10 @@ async function renderPresentations() {
   const sortBy = prefs.sortBy || 'updated';
   const recs = all.filter((p) => !!p.deleted === presLib.showDeleted && (!q || (p.title || '').toLowerCase().includes(q)))
     .sort((a, b) => (sortBy === 'title' ? (a.title || '').localeCompare(b.title || '') : sortBy === 'created' ? (b.created || 0) - (a.created || 0) : (b.updated || 0) - (a.updated || 0)));
-  shelf.replaceChildren(...recs.map(presCard));
+  // someone else's presentations they were added to: after their own, under their own heading
+  const theirs = recs.filter((p) => !isAdmin() && p.role && p.role !== 'owner');
+  const own = recs.filter((p) => !theirs.includes(p));
+  shelf.replaceChildren(...own.map(presCard), ...(theirs.length ? [el('h3', { class: 'shelfSub' }, 'Shared with you'), ...theirs.map(presCard)] : []));
   const gone = all.filter((p) => p.deleted).length;
   const e = $('emptyShelf');
   e.hidden = recs.length > 0;
@@ -946,17 +995,21 @@ async function renderPresentations() {
   for (const old of [...document.querySelectorAll('.presFoot')]) if (old !== foot) old.remove();
 }
 async function presMenu(p) {
+  const own = !p.role || p.role === 'owner', ed = own || p.role === 'edit';
   const items = p.deleted
     ? [button('Bring it back', () => close2('restore'), 'primary'), button('Delete forever…', () => close2('forever'), 'danger')]
-    : [button('Open', () => close2('open')), button(p.kind === 'design' ? 'Play' : 'Present', () => close2('present')), button('Share link…', () => close2('share')),
-      button('Rename', () => close2('rename')), button('Make a copy', () => close2('copy')), p.kind === 'design' ? null : button('Download as PowerPoint', () => close2('pptx')),
-      button('Delete…', () => close2('delete'), 'danger')];
+    : [button('Open', () => close2('open')), button(p.kind === 'design' ? 'Play' : 'Present', () => close2('present')),
+      own ? button('People…', () => close2('people')) : null, own ? button('Share link…', () => close2('share')) : null,
+      ed ? button('Rename', () => close2('rename')) : null, canCreate() ? button(own ? 'Make a copy' : 'Save a copy as mine', () => close2('copy')) : null,
+      p.kind === 'design' ? null : button('Download as PowerPoint', () => close2('pptx')),
+      own ? button('Delete…', () => close2('delete'), 'danger') : null];
   let close2 = () => {};
   const r = await modal(p.title || 'Presentation', (b, close) => { close2 = close; b.append(el('div', { class: 'list' }, ...items)); });
   try {
     if (r === 'open') openPresentation(p.id);
     else if (r === 'present') openPresentation(p.id, ':present');
     else if (r === 'share') openPresentation(p.id, ':share');
+    else if (r === 'people') await membersDialog(p);
     else if (r === 'pptx') openPresentation(p.id, ':pptx');
     else if (r === 'rename') {
       const input = el('input', { value: p.title || '', 'aria-label': 'Title', maxlength: '200' });
@@ -964,7 +1017,7 @@ async function presMenu(p) {
       if (ok === 'ok' && input.value.trim()) { await api('PATCH', 'api/pres/' + p.id, { title: input.value.trim() }); }
     } else if (r === 'copy') {
       await api('POST', 'api/pres', { title: (p.title || 'Presentation') + ' (copy)', copy: p.id });
-      toast('Copied');
+      toast(p.role && p.role !== 'owner' ? 'Saved: the copy is yours, as it is now' : 'Copied');
     } else if (r === 'delete') {
       if (!(await confirmBox('Delete “' + (p.title || 'Presentation') + '”?', 'Its share links stop working. It stays in the deleted presentations, from where it can come back.', 'Delete', true))) return;
       await api('DELETE', 'api/pres/' + p.id);
@@ -1204,6 +1257,7 @@ async function shareHelp() {
     buttonsRow(button('Done', () => close('ok'), 'primary'))));
 }
 $('settingsBtn').addEventListener('click', () => settings());
+$('whoBtn').addEventListener('click', () => settings());
 
 async function settings() {
   const finger = el('input', { type: 'checkbox', checked: !!fingerMayDraw() });
@@ -1212,14 +1266,38 @@ async function settings() {
     try { const e = await navigator.storage.estimate(); used = 'Space used on this device: ' + (e.usage / 1048576).toFixed(1) + ' MB.'; } catch (e) { /* */ }
   }
   const r = await modal('Settings', (b, close) => b.append(
+    account ? el('div', { class: 'acctRow' }, avatar(account), el('div', {}, el('b', {}, account.name), el('div', { class: 'small' },
+      isAdmin() ? 'The main key: you decide who else can use Pi Notes and what they see.' : permsText(account.perms)))) : null,
+    getKey() ? el('div', { class: 'list' }, button('Your name and colour…', () => close('me')), isAdmin() ? button('People and permissions…', () => close('people'), 'primary') : null) : null,
     el('label', { class: 'check' }, finger, 'Draw with a finger too (off: the Apple Pencil writes, fingers scroll)'),
     el('p', { class: 'small' }, 'Linked to the Pi: ' + (getKey() ? 'yes' : 'no') + '. Last sync: ' + (sync.lastOk ? new Date(sync.lastOk).toLocaleString() : 'not yet') + '. ' + used),
     el('p', { class: 'small' }, 'Add Pi Notes to the Home Screen (Safari: Share › Add to Home Screen): it opens like an app, works offline, and the iPad keeps its notes.'),
-    el('div', { class: 'list' }, button(getKey() ? 'Change the key' : 'Enter the key', () => close('key')), button('Forget the key on this device', () => close('forget'), 'danger')),
+    el('div', { class: 'list' }, button(getKey() ? 'Sign in with another key' : 'Enter the key', () => close('key')), getKey() ? button('Sign out on this device', () => close('forget'), 'danger') : null),
     buttonsRow(button('Done', () => close('ok'), 'primary'))));
   prefs.fingerDraw = finger.checked; savePrefs();
   if (r === 'key') show('keyView');
-  if (r === 'forget') { setKey(''); sync.setState('nokey', 'Not linked to the Pi'); toast('The key is forgotten. Notes stay on this device.'); }
+  if (r === 'me') await myNameDialog();
+  if (r === 'people') await peopleDialog();
+  if (r === 'forget') await signOut();
+}
+async function signOut() {
+  if (!isAdmin()) {
+    // someone else's device stays clean: their notebooks leave it (they are on the Pi)
+    const dirty = (await dbAll().catch(() => [])).some((x) => x.dirty);
+    if (dirty && !(await confirmBox('Sign out?', 'Some changes haven’t reached the Pi yet. Signing out now removes them from this device.', 'Sign out', true))) return;
+    const name = 'pinotes-' + acctId();
+    try { (await db()).close(); } catch (e) { /* */ }
+    try { indexedDB.deleteDatabase(name); } catch (e) { /* */ }
+    try { localStorage.removeItem(FOLDERS_STORE); } catch (e) { /* */ }
+    setKey(''); setAccount(null);
+    location.reload();
+    return;
+  }
+  setKey(''); setAccount(null);
+  sync.setState('nokey', 'Not linked to the Pi');
+  presLib.list = null;
+  renderShelf();
+  toast('Signed out. Notes stay on this device.');
 }
 
 // ---- drawing pages -------------------------------------------------------------------------------
@@ -4172,6 +4250,187 @@ async function versions() {
   } catch (e) { toast('Couldn’t load that version'); }
 }
 
+// ---- people: the main key gives others their own keys, and decides what each may do ----------------------
+
+const PEOPLE_COLORS = ['#e8590c', '#1971c2', '#2f9e44', '#9c36b5', '#c2255c', '#0c8599', '#f08c00', '#5f3dc4', '#d6336c', '#087f5b', '#495057', '#e03131'];
+const initials = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || '?';
+function avatar(u, cls) { return el('span', { class: 'avatar' + (cls ? ' ' + cls : ''), style: { background: u.color || '#7a7f8c' }, title: u.name || '' }, initials(u.name)); }
+function plural(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
+function permsText(p) {
+  p = p || {};
+  return [p.notes ? 'own notebooks' : 'no notebooks', p.create ? 'makes presentations and designs' : 'opens what’s shared with them'].join(' · ');
+}
+function renderWho() {
+  const b = $('whoBtn');
+  if (!b) return;
+  b.hidden = !account || !getKey();
+  if (b.hidden) return;
+  b.replaceChildren(avatar(account), el('span', { class: 'whoName' }, account.name));
+  b.title = 'Signed in as ' + account.name + (isAdmin() ? ' (main key)' : '');
+}
+function colorPicker(value, onpick) {
+  const row = el('div', { class: 'colorRow' });
+  const draw = () => row.replaceChildren(...PEOPLE_COLORS.map((c) => button('', () => { value = c; onpick(c); draw(); }, 'swatch' + (c === value ? ' on' : ''), { style: { background: c }, 'aria-label': c })));
+  draw();
+  return row;
+}
+async function myNameDialog() {
+  const name = el('input', { value: account ? account.name : '', maxlength: '40', 'aria-label': 'Your name' });
+  let color = account ? account.color : PEOPLE_COLORS[0];
+  const r = await modal('Your name and colour', (b, close) => b.append(
+    el('p', { class: 'small' }, 'Others see this next to what you do in the presentations you work on together.'),
+    name, colorPicker(color, (c) => { color = c; }),
+    buttonsRow(button('Cancel', () => close(null)), button('Save', () => close('ok'), 'primary'))));
+  if (r !== 'ok') return;
+  try { setAccount(await api('PATCH', 'api/me', { name: name.value.trim(), color })); renderWho(); toast('Saved'); } catch (e) { toast('That didn’t work: ' + e.message); }
+}
+function fmtBytes(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+function seenText(u) {
+  if (u.online) return 'here now';
+  if (!u.lastSeen) return 'not signed in yet';
+  const m = (Date.now() / 1000 - u.lastSeen) / 60;
+  return m < 5 ? 'here now' : m < 60 ? Math.round(m) + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : new Date(u.lastSeen * 1000).toLocaleDateString();
+}
+// presentations and designs, each with what this person may do with it
+function accessList(access) {
+  const list = (presLib.list || []).filter((p) => !p.deleted).sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+  const sel = new Map();
+  const box = el('div', { class: 'accessList' });
+  if (!list.length) box.append(el('p', { class: 'small' }, 'No presentations or designs yet.'));
+  for (const p of list) {
+    const cur = access[p.id] || '';
+    if (cur === 'owner') { box.append(el('div', { class: 'accessRow' }, el('span', { class: 'aname' }, (p.kind === 'design' ? '✦ ' : '▶︎ ') + (p.title || 'Untitled')), el('span', { class: 'small' }, 'theirs'))); continue; }
+    const s = el('select', { 'aria-label': 'Access to ' + (p.title || 'Untitled') },
+      el('option', { value: '' }, '—'), el('option', { value: 'view' }, 'Can look'), el('option', { value: 'edit' }, 'Can edit'));
+    s.value = cur;
+    sel.set(p.id, [s, cur]);
+    box.append(el('div', { class: 'accessRow' + (cur ? ' on' : '') }, el('span', { class: 'aname' }, (p.kind === 'design' ? '✦ ' : '▶︎ ') + (p.title || 'Untitled')), s));
+    s.addEventListener('change', () => s.parentNode.classList.toggle('on', !!s.value));
+  }
+  return { box, changes: () => [...sel].filter(([, [s, cur]]) => s.value !== cur).map(([pid, [s]]) => [pid, s.value || null]) };
+}
+async function applyAccess(uid, changes) {
+  for (const [pid, role] of changes) await api('PUT', 'api/pres/' + pid + '/members', { set: { [uid]: role } });
+}
+async function peopleDialog() {
+  let data;
+  try { data = await api('GET', 'api/accounts'); await loadPresentations(true); } catch (e) { toast(e.auth ? 'The key was refused' : 'People live on the Pi: it needs a connection'); return; }
+  await modal('People', (b, close) => {
+    const draw = () => {
+      const row = (u, onclick) => el('button', { type: 'button', class: 'personRow' + (u.disabled ? ' off' : ''), onclick },
+        avatar(u), el('span', { class: 'pmain' }, el('b', {}, u.name + (u.disabled ? ' (turned off)' : '')),
+          el('span', { class: 'small' }, u.admin ? 'main key · everything' : permsText(u.perms) + ' · ' + plural(Object.keys(u.access || {}).length, 'presentation') + (u.notebooks ? ' · ' + plural(u.notebooks, 'notebook') + ', ' + fmtBytes(u.bytes) : ''))),
+        el('span', { class: 'seen' + (u.online || (u.lastSeen && Date.now() / 1000 - u.lastSeen < 300) ? ' now' : '') }, u.admin ? (data.adminOnline ? 'here now' : 'you') : seenText(u)));
+      b.replaceChildren(
+        el('p', { class: 'small' }, 'Everyone gets their own key. They sign in with it here and are there by their name: in a presentation you share with them, everybody sees who is in it and what they change, live.'),
+        el('div', { class: 'people' }, row(data.admin, () => close('me')),
+          ...data.accounts.map((u) => row(u, async () => { if (await personDialog(u)) { data = await api('GET', 'api/accounts'); await loadPresentations(true); draw(); } }))),
+        buttonsRow(button('+ Add a person', async () => { if (await addPersonDialog()) { data = await api('GET', 'api/accounts'); await loadPresentations(true); draw(); } }), button('Done', () => close('ok'), 'primary')));
+    };
+    draw();
+  }).then(async (r) => { if (r === 'me') await myNameDialog(); });
+  presLib.list = null;
+  renderShelf();
+}
+function permChecks(p) {
+  const notes = el('input', { type: 'checkbox', checked: !!p.notes });
+  const create = el('input', { type: 'checkbox', checked: !!p.create });
+  return { box: el('div', {}, el('label', { class: 'check' }, notes, 'Their own notebooks (private: only they see them)'),
+    el('label', { class: 'check' }, create, 'Make their own presentations and designs (and save copies of shared ones)')),
+  get: () => ({ notes: notes.checked, create: create.checked }) };
+}
+async function addPersonDialog() {
+  const name = el('input', { placeholder: 'Their name', maxlength: '40', 'aria-label': 'Name' });
+  const perms = permChecks({ notes: true, create: true });
+  const acc = accessList({});
+  const r = await modal('Add a person', (b, close) => b.append(name, perms.box,
+    el('h3', { class: 'small' }, 'Presentations and designs they can open'), acc.box,
+    buttonsRow(button('Cancel', () => close(null)), button('Add and make a key', () => close('ok'), 'primary'))));
+  if (r !== 'ok') return false;
+  if (!name.value.trim()) { toast('A name, please'); return false; }
+  try {
+    const res = await api('POST', 'api/accounts', { name: name.value.trim(), perms: perms.get() });
+    await applyAccess(res.account.id, acc.changes());
+    await showKeyDialog(res.account, res.key, true);
+    return true;
+  } catch (e) { toast('That didn’t work: ' + e.message); return false; }
+}
+async function personDialog(u) {
+  const name = el('input', { value: u.name, maxlength: '40', 'aria-label': 'Name' });
+  let color = u.color;
+  const perms = permChecks(u.perms);
+  const off = el('input', { type: 'checkbox', checked: !!u.disabled });
+  const acc = accessList(u.access || {});
+  const r = await modal(u.name, (b, close) => b.append(
+    el('p', { class: 'small' }, 'Key ending in …' + (u.keyHint || '????') + ' · ' + seenText(u) + (u.notebooks ? ' · ' + u.notebooks + ' notebooks (' + fmtBytes(u.bytes) + ')' : '')),
+    name, colorPicker(color, (c) => { color = c; }), perms.box,
+    el('label', { class: 'check' }, off, 'Turned off (the key opens nothing until turned on again)'),
+    el('h3', { class: 'small' }, 'Presentations and designs they can open'), acc.box,
+    el('div', { class: 'list' }, button('Make a new key…', () => close('key')), button('Delete this person…', () => close('delete'), 'danger')),
+    buttonsRow(button('Cancel', () => close(null)), button('Save', () => close('ok'), 'primary'))));
+  try {
+    if (r === 'ok') {
+      await api('PATCH', 'api/accounts/' + u.id, { name: name.value.trim() || u.name, color, perms: perms.get(), disabled: off.checked });
+      await applyAccess(u.id, acc.changes());
+      toast('Saved: it applies straight away');
+      return true;
+    }
+    if (r === 'key') {
+      if (!(await confirmBox('A new key for ' + u.name + '?', 'The old key stops working at once, on every device.', 'New key'))) return false;
+      const res = await api('POST', 'api/accounts/' + u.id + '/key');
+      await showKeyDialog(u, res.key, false);
+      return true;
+    }
+    if (r === 'delete') {
+      if (!(await confirmBox('Delete ' + u.name + '?', 'Their key stops working. Their presentations become yours; their notebooks are kept aside on the Pi (not shown anywhere).', 'Delete', true))) return false;
+      await api('DELETE', 'api/accounts/' + u.id);
+      return true;
+    }
+  } catch (e) { toast('That didn’t work: ' + e.message); }
+  return false;
+}
+async function showKeyDialog(u, key, isNew) {
+  const url = location.origin + '/';
+  const invite = 'Hi ' + u.name + '! You can use Pi Notes now: open ' + url + ' and enter this key: ' + key;
+  const input = el('input', { value: key, readonly: true, 'aria-label': 'Key' });
+  input.addEventListener('focus', () => input.select());
+  const copy = (text, what) => (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast(what + ' copied'), () => { input.select(); toast('Copy it from the box'); });
+  await modal((isNew ? 'Key for ' : 'New key for ') + u.name, (b, close) => b.append(
+    el('p', {}, 'Give ' + u.name + ' this key. They enter it on ', el('b', {}, url), ' (it works on any device, and in the Slides and Design links too).'),
+    input,
+    el('p', { class: 'small' }, 'It’s shown only now: the Pi keeps just a fingerprint of it. If it gets lost, make a new one.'),
+    buttonsRow(button('Copy the key', () => copy(key, 'The key')), button(navigator.share ? 'Send an invite…' : 'Copy an invite', () => (navigator.share ? navigator.share({ text: invite }).catch(() => {}) : copy(invite, 'The invite'))),
+      button('Done', () => close('ok'), 'primary'))));
+}
+// who may open a presentation (in the library: ⋯ › People)
+async function membersDialog(p) {
+  let st;
+  try { st = await api('GET', 'api/pres/' + p.id + '/members'); } catch (e) { toast('That didn’t work: ' + e.message); return; }
+  await modal('People in “' + (p.title || 'Untitled') + '”', (b, close) => {
+    const set = async (uid, role) => { try { st = await api('PUT', 'api/pres/' + p.id + '/members', { set: { [uid]: role } }); draw(); } catch (e) { toast('That didn’t work: ' + e.message); } };
+    const draw = () => {
+      const inIt = new Set([st.owner.id, ...st.members.map((m) => m.id)]);
+      const rest = st.people.filter((x) => !inIt.has(x.id));
+      const who = el('select', { 'aria-label': 'Person' }, ...rest.map((x) => el('option', { value: x.id }, x.name)));
+      const role = el('select', { 'aria-label': 'What they may do' }, el('option', { value: 'edit' }, 'Can edit'), el('option', { value: 'view' }, 'Can look'));
+      b.replaceChildren(
+        el('p', { class: 'small' }, 'People you add find it in their library and open it with their own key. Everyone in it sees who is there and what they change, live.'),
+        el('div', { class: 'people' },
+          el('div', { class: 'personRow' }, avatar(st.owner), el('span', { class: 'pmain' }, el('b', {}, st.owner.name)), el('span', { class: 'small' }, 'owner')),
+          ...st.members.map((m) => {
+            const s = el('select', { 'aria-label': 'What ' + m.name + ' may do' }, el('option', { value: 'edit' }, 'Can edit'), el('option', { value: 'view' }, 'Can look'));
+            s.value = m.role;
+            s.addEventListener('change', () => set(m.id, s.value));
+            return el('div', { class: 'personRow' }, avatar(m), el('span', { class: 'pmain' }, el('b', {}, m.name)), s, button('×', () => set(m.id, null), 'icon small', { 'aria-label': 'Take ' + m.name + ' out' }));
+          })),
+        rest.length ? el('div', { class: 'addRow' }, who, role, button('Add', () => set(who.value, role.value), 'primary'))
+          : el('p', { class: 'small' }, isAdmin() ? 'Everyone is in it. Add more people in Settings › People.' : 'Everyone is in it.'),
+        buttonsRow(button('Done', () => close('ok'), 'primary')));
+    };
+    draw();
+  });
+}
+
 // ---- start -----------------------------------------------------------------------------------------
 
 if ('serviceWorker' in navigator) {
@@ -4189,5 +4448,5 @@ if (document.fonts) {
   if (!getKey() && !recs.length) show('keyView');
   else openLibrary();
   window.addEventListener('focus', () => setTimeout(askInbox, 300));
-  if (getKey()) scheduleSync(200); else sync.setState('nokey', 'Not linked to the Pi');
+  if (getKey()) { scheduleSync(200); refreshMe(); } else sync.setState('nokey', 'Not linked to the Pi');
 })();
