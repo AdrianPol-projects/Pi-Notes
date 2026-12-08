@@ -58,7 +58,7 @@ const SHAPES = { line: '╱ Line', arrow: '→ Arrow', rect: '▭ Box', ellipse:
 
 // ---- Rnote's stroke engine (rnote-compose, GPL-3.0-or-later, by The Rnote Authors), built for the
 // browser as WebAssembly (ink/, see ../ink): the pens build and draw strokes the way Rnote does.
-const INK_VERSION = '20261208a';
+const INK_VERSION = '20261208b';
 let ink = null;
 const inkReady = import('./ink/pinotes_ink.js?v=' + INK_VERSION).then(async (m) => {
   await m.default({ module_or_path: 'ink/pinotes_ink_bg.wasm?v=' + INK_VERSION });
@@ -1865,7 +1865,8 @@ window.addEventListener('pagehide', () => { commitText(); flushSave(); });
 
 const opt = (content, active, onclick, title) => button(content, onclick, 'opt' + (active ? ' active' : ''), { title: title || '', 'aria-pressed': active ? 'true' : 'false' });
 
-let panelOpen = true;           // the floating menu of the tool in hand
+let panelOpen = false;          // the floating menu of the tool in hand: a second tap on the tool shows it, a third hides it
+let textForSel = false;         // the Text button with text boxes chosen (lasso): the text menu works on them
 
 const TEXT_STYLES = {
   title: { label: 'Title', f: 'fraunces', s: 56, b: true, i: false },
@@ -1882,17 +1883,25 @@ const TEXT_STYLES = {
 function chooseTool(t) {
   // writing in a box or a table: the Text button shows or hides the text menu (the writing goes on)
   if (t === 'text' && prefs.tool === 'text' && (editing || tableEdit)) { toggleTextMenu(); return; }
+  // text boxes chosen with the lasso: Text shows (and hides) the text menu for them; they stay chosen
+  if (t === 'text' && !editing && !tableEdit && selection && selection.texts.size) {
+    panelOpen = textForSel ? !panelOpen : true;
+    textForSel = panelOpen;
+    buildToolbar();
+    return;
+  }
+  textForSel = false;
   commitText();
   cancelShaping();
   if (t !== 'lasso') clearSelection();
-  // the text menu waits for a second tap on Text (it would cover the page)
-  if (prefs.tool === t) panelOpen = !panelOpen; else panelOpen = t !== 'text';
+  // choosing a tool keeps the page clear: its menu comes with a second tap on it, and goes with another
+  if (prefs.tool === t) panelOpen = !panelOpen; else panelOpen = false;
   prefs.tool = t; savePrefs();
   buildToolbar();
 }
 function choosePen(i) {
   commitText(); cancelShaping(); clearSelection();
-  if (prefs.tool === 'brush' && prefs.pen === i) panelOpen = !panelOpen; else panelOpen = true;
+  if (prefs.tool === 'brush' && prefs.pen === i) panelOpen = !panelOpen; else panelOpen = false;
   prefs.tool = 'brush'; prefs.pen = i; savePrefs();
   buildToolbar();
 }
@@ -1910,7 +1919,7 @@ function buildToolbar() {
   });
   pens.append(button('+', () => addPen(), 'penAdd', { title: 'A new pen', 'aria-label': 'Add a pen' }));
   for (const b of document.querySelectorAll('.tool[data-tool]')) {
-    b.classList.toggle('active', b.dataset.tool === prefs.tool);
+    b.classList.toggle('active', b.dataset.tool === (textForSel && selection ? 'text' : prefs.tool));
     b.onclick = () => chooseTool(b.dataset.tool);
     // Text while writing: the box keeps the keyboard and the chosen words
     b.onpointerdown = b.onmousedown = (e) => { if (b.dataset.tool === 'text' && (editing || tableEdit)) e.preventDefault(); };
@@ -1938,7 +1947,8 @@ function addPen() {
 function buildOptions() {
   const o = $('options');
   o.innerHTML = '';
-  const tool = prefs.tool, S = prefs.rn.shaper;
+  const forSel = textForSel && selection && selection.texts.size && !editing ? [...selection.texts] : null;
+  const tool = forSel ? 'text' : prefs.tool, S = prefs.rn.shaper;
   const rebuild = () => { savePrefs(); buildToolbar(); };
   const set = (fn) => () => { fn(); rebuild(); };
   const grp = (...kids) => el('div', { class: 'grp' }, ...kids);
@@ -2032,8 +2042,9 @@ function buildOptions() {
     if (shaping) { show = true; o.prepend(el('div', { class: 'pending' }, el('span', {}, 'Tap for the next point'), button('Done', () => finishShaping(), 'primary'), button('Cancel', () => cancelShaping()))); }
   } else if (tool === 'text') {
     const selL = selectionLook();
-    const ts = selL || (editing ? editing.t : prefs.text);
+    const ts = selL || (editing ? editing.t : forSel ? forSel[0] : prefs.text);
     const setT = (patch) => {
+      if (forSel) { textBoxesFormat(patch); buildToolbar(); return; }
       const onWords = editing ? textFormat(patch) : false;
       if (!onWords) { Object.assign(prefs.text, patch); savePrefs(); }
       buildToolbar();
@@ -2055,8 +2066,9 @@ function buildOptions() {
       grp(el('div', { class: 'seg' },
         button(el('span', {}, 'x', el('sup', {}, '2')), T({ va: ts.va === 'sup' ? '' : 'sup' }), ts.va === 'sup' ? 'on' : '', { title: 'Superscript', disabled: !selL }),
         button(el('span', {}, 'x', el('sub', {}, '2')), T({ va: ts.va === 'sub' ? '' : 'sub' }), ts.va === 'sub' ? 'on' : '', { title: 'Subscript', disabled: !selL })),
-        button('Clear formatting', () => { clearFormatting(); buildToolbar(); }, '', { disabled: !editing }),
-        editing ? el('span', { class: 'hint' }, selL ? 'Changes go to the chosen words' : 'Choose words to change only them') : null),
+        button('Clear formatting', () => { if (forSel) textBoxesFormat(null); else clearFormatting(); buildToolbar(); }, '', { disabled: !editing && !forSel }),
+        editing ? el('span', { class: 'hint' }, selL ? 'Changes go to the chosen words' : 'Choose words to change only them')
+          : forSel ? el('span', { class: 'hint' }, forSel.length === 1 ? 'Changes go to the chosen text box' : 'Changes go to the ' + forSel.length + ' chosen text boxes') : null),
       grp(lbl('Text'), palette(ts.c, (c) => { if (!selL) prefs.colors.text = c; setT({ c }); })),
       grp(lbl('Marker'), palette(ts.hl || null, (c) => setT({ hl: c || '' }), ['#fff59d', '#c8f7c5', '#bde0ff', '#ffc9de', '#ffd8a8', '#e5dbff'], true)),
       grp(lbl('Fill'), palette(ts.bg || null, (c) => setT({ bg: c || '' }), ['#fff59d', '#c8e6c9', '#bbdefb', '#f8bbd0', '#ffe0b2', '#eceeef', '#ffffff'], true)),
@@ -2067,6 +2079,7 @@ function buildOptions() {
         slider('Border width', ts.bw || 1.5, 0.5, 8, 0.5, (v) => setT({ bw: v })),
         slider('Corners', ts.rr || 0, 0, 30, 1, (v) => setT({ rr: v }))));
     if (editing) o.append(grp(button('Delete box', () => deleteEditing(), 'danger'), button('Done', () => commitText(), 'primary')));
+    else if (forSel) o.append(grp(button('Done', () => { panelOpen = false; textForSel = false; buildToolbar(); }, 'primary')));
     else o.append(el('p', { class: 'hint' }, 'Tap the page to write; tap a box to change it.'));
   } else if (tool === 'eraser') {
     o.append(grp(seg([['whole', 'Whole strokes', 'Erase every stroke you touch'], ['part', 'Split', 'Erase only where you go over']], prefs.eraseMode, (v) => { prefs.eraseMode = v; }),
@@ -2082,7 +2095,7 @@ function buildOptions() {
     o.append(el('p', { class: 'hint' }, 'Hand: the Pencil and fingers scroll; pinch to zoom. Nothing gets drawn.'));
   }
   if (o.childNodes.length) {
-    o.append(button('×', () => { panelOpen = false; buildToolbar(); }, 'icon small close', { 'aria-label': 'Close' }));
+    o.append(button('×', () => { panelOpen = false; textForSel = false; buildToolbar(); }, 'icon small close', { 'aria-label': 'Close' }));
     o.prepend(menuGrip());
   }
   o.hidden = !show || !o.childNodes.length;
@@ -3132,7 +3145,7 @@ function selectInLasso(pv, poly) {
 function selectThings(pv, strokes, texts, imgs) {
   clearSelection();
   selection = { pv, strokes, texts, images: imgs, box: null };
-  if (prefs.tool !== 'lasso') { prefs.tool = 'lasso'; savePrefs(); buildToolbar(); }
+  if (prefs.tool !== 'lasso') { prefs.tool = 'lasso'; panelOpen = false; savePrefs(); buildToolbar(); }
   showSelectionBox();
 }
 function selectionBounds() {
@@ -3161,6 +3174,7 @@ function showSelectionBox() {
   placeOptions();
 }
 function clearSelection() {
+  if (textForSel) { textForSel = false; panelOpen = false; if (current) setTimeout(() => buildToolbar(), 0); }
   if (selection && selection.el) selection.el.remove();
   selection = null;
   $('selectionBar').hidden = true;
@@ -3267,17 +3281,17 @@ function startText(pv, x, y) {
   const t = hit ? JSON.parse(JSON.stringify(hit))
     : Object.assign({ id: uid(), x: Math.max(4, Math.min(W - 120, x)), y: Math.max(4, y - prefs.text.s * 0.6), w: Math.max(120, Math.min(560, W - x - 30)), v: '', c: prefs.colors.text || INKS[0] }, prefs.text);
   editing = { pv, t, orig: hit || null, snap, sel: null };
-  panelOpen = false;          // writing: the menu stays out of the way (a tap on the box's edge, or on Text, brings it)
+  panelOpen = false;          // writing: the menu stays out of the way (a tap on Text brings it)
   // the box: a move grip, the words (each with its own look), a width grip
   const ta = el('div', { class: 'textEdit', contenteditable: 'true', spellcheck: 'true', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Text', autocapitalize: 'sentences' });
   const grip = el('span', { class: 'textGrip', title: 'Drag to move' }, '✥');
   const widthGrip = el('span', { class: 'textWidth', title: 'Drag to change the width' });
-  const edges = ['top', 'right', 'bottom', 'left'].map((side) => el('span', { class: 'textEdge ' + side, title: 'The text menu', 'aria-label': 'Show the text menu', role: 'button' }));
+  const edges = ['top', 'right', 'bottom', 'left'].map((side) => el('span', { class: 'textEdge ' + side, 'aria-hidden': 'true' }));
   for (const ed of edges) {
     ed.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
     ed.addEventListener('mousedown', (e) => e.preventDefault());
     ed.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
-    ed.addEventListener('pointerup', (e) => { e.preventDefault(); e.stopPropagation(); if (editing) toggleTextMenu(); });
+    ed.addEventListener('pointerup', (e) => { e.preventDefault(); e.stopPropagation(); });
   }
   const box = el('div', { class: 'textBox' }, ...edges, grip, ta, widthGrip);
   editing.box = box; editing.ta = ta;
@@ -3450,6 +3464,23 @@ function textFormat(patch) {
   placeEditing();
   if (sel) { editing.ta.focus(); setEditorSel(sel[0], sel[1]); editing.sel = sel; }
   return !!sel && Object.keys(runPatch).length > 0;
+}
+// the text menu on text boxes chosen with the lasso: a look for all of them (null: their own formatting goes)
+function textBoxesFormat(patch) {
+  if (!selection || !selection.texts.size) return;
+  pushUndo({ kind: 'page', idx: pageIdx(selection.pv.page) });
+  const keys = patch ? Object.keys(patch).filter((k) => RUN_KEYS.includes(k)) : null;
+  replaceSelected({
+    strokes: [...selection.strokes],
+    texts: [...selection.texts].map((t) => {
+      const c = JSON.parse(JSON.stringify(t));
+      if (!patch) { delete c.r; return c; }
+      Object.assign(c, patch);
+      clearRunKeys(c, keys);
+      return c;
+    }),
+    images: [...selection.images],
+  });
 }
 function clearFormatting() {
   if (!editing) return;

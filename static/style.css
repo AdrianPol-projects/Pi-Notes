@@ -162,8 +162,7 @@ input[type=color] { padding: 2px; width: 40px; height: 32px; }
 .floatMenu.side .shapes { max-width: 100%; justify-content: flex-start; }
 .floatMenu.side .seg { flex-wrap: wrap; }
 /* the text box's edge: a tap there shows or hides the text menu */
-.textEdge { position: absolute; z-index: 1; cursor: pointer; touch-action: none; border-radius: 6px; }
-.textEdge:hover { background: var(--accent-soft); }
+.textEdge { position: absolute; z-index: 1; touch-action: none; border-radius: 6px; }
 .textEdge.top { left: -14px; right: -14px; top: -16px; height: 14px; }
 .textEdge.bottom { left: -14px; right: -14px; bottom: -16px; height: 14px; }
 .textEdge.left { left: -16px; top: -2px; bottom: -2px; width: 14px; }
