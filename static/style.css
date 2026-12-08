@@ -349,3 +349,12 @@ input[type=color] { padding: 2px; width: 40px; height: 32px; }
 .presMode .shelf { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
 .sharedMark { color: var(--accent, #2747b8); }
 .presFoot { padding: 0 22px 40px; }
+/* designs in the library: the cover keeps the design's shape (within reason) */
+.slideBook.designBook { width: 100%; background: linear-gradient(135deg, #efe8ff, #e3f6fb); }
+.slideBook.designBook.tall { width: auto; height: 220px; max-width: 100%; margin: 0 auto; }
+.slideBook.designBook img { object-fit: contain; }
+.designSizes { max-height: 60vh; overflow-y: auto; }
+.designSizes button { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 12px; text-align: left; }
+.designSizes button span { min-width: 0; }
+.designSizes small { color: var(--dim); font-variant-numeric: tabular-nums; }
+.szBox { display: block; justify-self: center; border: 1.5px solid currentColor; border-radius: 3px; opacity: .7; }

@@ -1748,6 +1748,7 @@ const slidesIO = (() => {
     if (/\.pptx$|\.potx$|\.ppsx$/.test(n)) return importPptxFile(file);
     if (/\.pdf$/.test(n) || file.type === 'application/pdf') return importPdfFile(file);
     if (/\.(txt|md|markdown)$/.test(n) || /^text\//.test(file.type)) return importOutlineFile(file);
+    if (/^image\//.test(file.type) || /\.(png|jpe?g|gif|webp|heic|heif|svg)$/.test(n)) return insertPictures([file]);
     if (/\.ppt$/.test(n)) { toast('Old .ppt files can’t be opened: save it as .pptx in PowerPoint first', 6000); return; }
     toast('Pi Notes can’t open that kind of file here', 4000);
   }

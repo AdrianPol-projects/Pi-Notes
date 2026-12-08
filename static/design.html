@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#1f1b2e">
+<title>Design</title>
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="/lib/quill.core.css?v=20261208a">
+<link rel="stylesheet" href="/slides.css?v=20261208a">
+<link rel="stylesheet" href="/design.css?v=20261208a">
+</head>
+<body data-kind="design" class="design">
+<div id="app">
+  <header class="topbar">
+    <button id="backBtn" class="icon" title="Pi Notes" aria-label="Back to Pi Notes" hidden>‹</button>
+    <span class="logo dlogo" aria-hidden="true"></span>
+    <nav id="menubar" class="menubar" aria-label="Menus"></nav>
+    <input id="titleInput" class="titleInput" aria-label="Design title" maxlength="200" spellcheck="false">
+    <span id="sizeTag" class="sizeTag"></span>
+    <span class="grow"></span>
+    <span id="sync" class="sync connecting" role="status">Connecting…</span>
+    <div id="people" class="people" aria-label="Who is here"></div>
+    <button id="resizeBtn" class="flat topBtn">Resize</button>
+    <button id="shareBtn" class="topBtn" hidden>Share</button>
+    <button id="downloadBtn" class="topBtn">Download</button>
+    <button id="presentBtn" class="primary present" title="Play (F5)">▶︎ Play</button>
+  </header>
+  <div class="main">
+    <nav id="rail" class="rail" aria-label="Tools"></nav>
+    <aside id="drawer" class="drawer" aria-label="Elements"></aside>
+    <section class="center">
+      <div id="toolbar" class="toolbar" role="toolbar" aria-label="Edit"></div>
+      <div id="stage" class="stage">
+        <div id="board" class="board">
+          <canvas id="slideCanvas"></canvas>
+          <div id="overlay" class="overlay" data-tool="select"></div>
+        </div>
+      </div>
+      <div id="notesWrap" class="notesWrap closed" hidden>
+        <div id="notesGrip" class="notesGrip" aria-hidden="true"></div>
+        <div id="notesEditor" class="notesEditor"></div>
+      </div>
+      <div id="timeline" class="timeline">
+        <div class="tlBar" id="tlBar"></div>
+        <div class="tlBody" id="tlBody"></div>
+        <aside id="slideList" class="slideList pageStrip" aria-label="Pages" tabindex="0"></aside>
+      </div>
+    </section>
+    <aside id="panel" class="panel" aria-label="Format"></aside>
+  </div>
+  <footer class="statusbar">
+    <span id="slideCount"></span>
+    <span id="viewOnly" class="badge" hidden>View only</span>
+    <span class="grow"></span>
+    <button id="notesToggle" class="flat" hidden>Notes</button>
+    <button id="zoomOut" class="icon small" aria-label="Zoom out">−</button>
+    <button id="zoomLabel" class="flat zoomLabel" title="Fit the page">100%</button>
+    <button id="zoomIn" class="icon small" aria-label="Zoom in">+</button>
+  </footer>
+</div>
+<div id="show" class="show" hidden></div>
+<div id="player" class="player" hidden></div>
+<div id="toast" class="toast" role="status" hidden></div>
+<div id="fatal" class="fatal" hidden></div>
+<input id="filePick" type="file" hidden>
+<script src="/lib/slides-lib.min.js?v=20261208a"></script>
+<script src="/slides-render.js?v=20261208a"></script>
+<script src="/slides-io.js?v=20261208a"></script>
+<script src="/slides-show.js?v=20261208a"></script>
+<script src="/slides-ui.js?v=20261208a"></script>
+<script src="/slides.js?v=20261208a"></script>
+<script src="/design-ui.js?v=20261208a"></script>
+</body>
+</html>

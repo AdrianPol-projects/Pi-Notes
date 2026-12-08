@@ -58,7 +58,7 @@ const SHAPES = { line: '╱ Line', arrow: '→ Arrow', rect: '▭ Box', ellipse:
 
 // ---- Rnote's stroke engine (rnote-compose, GPL-3.0-or-later, by The Rnote Authors), built for the
 // browser as WebAssembly (ink/, see ../ink): the pens build and draw strokes the way Rnote does.
-const INK_VERSION = '20261207i';
+const INK_VERSION = '20261208a';
 let ink = null;
 const inkReady = import('./ink/pinotes_ink.js?v=' + INK_VERSION).then(async (m) => {
   await m.default({ module_or_path: 'ink/pinotes_ink_bg.wasm?v=' + INK_VERSION });
@@ -630,7 +630,7 @@ function modal(title, build, kind) {
     if (first && first.tagName === 'INPUT') first.focus();
   });
 }
-const button = (text, onclick, cls, attrs) => el('button', Object.assign({ type: 'button', class: cls || '', onclick }, attrs || {}), text);
+const button = (text, onclick, cls, attrs) => el('button', Object.assign({ type: 'button', class: cls || '', onclick }, attrs || {}), ...[].concat(text));
 const row = (...kids) => el('div', { class: 'row' }, ...kids);
 const buttonsRow = (...kids) => el('div', { class: 'buttons' }, ...kids);
 function confirmBox(title, text, yes, destroy) {
@@ -694,14 +694,15 @@ async function renderShelf() {
   const ticket = ++shelfRender;
   const all = (await dbAll()).filter((r) => !r.deleted);
   if (ticket !== shelfRender) return;          // a newer redraw is on its way
-  if (prefs.folder && prefs.folder !== 'none' && prefs.folder !== 'pres' && prefs.folder !== 'star' && !prefs.folder.startsWith('tag:') && !folderById(prefs.folder)) prefs.folder = '';
+  if (prefs.folder && prefs.folder !== 'none' && prefs.folder !== 'pres' && prefs.folder !== 'design' && prefs.folder !== 'star' && !prefs.folder.startsWith('tag:') && !folderById(prefs.folder)) prefs.folder = '';
   renderFolders(all);
-  const isPres = prefs.folder === 'pres';
+  const isDesign = prefs.folder === 'design';
+  const isPres = prefs.folder === 'pres' || isDesign;
   document.body.classList.toggle('presMode', isPres);
-  $('newNotebook').textContent = isPres ? 'New presentation' : 'New notebook';
-  document.querySelector('#libraryView .barTitle').textContent = isPres ? 'Presentations' : 'Notebooks';
-  $('search').placeholder = isPres ? 'Search presentations' : 'Search notebooks';
-  $('importBtn').title = isPres ? 'A new presentation from PowerPoint, a PDF or an outline' : 'A new notebook from a PDF, pictures or a backup';
+  $('newNotebook').textContent = isDesign ? 'New design' : isPres ? 'New presentation' : 'New notebook';
+  document.querySelector('#libraryView .barTitle').textContent = isDesign ? 'Designs' : isPres ? 'Presentations' : 'Notebooks';
+  $('search').placeholder = isDesign ? 'Search designs' : isPres ? 'Search presentations' : 'Search notebooks';
+  $('importBtn').title = isDesign ? 'A new design from a picture, a PDF or PowerPoint' : isPres ? 'A new presentation from PowerPoint, a PDF or an outline' : 'A new notebook from a PDF, pictures or a backup';
   if (isPres) { await renderPresentations(); return; }
   for (const old of [...document.querySelectorAll('.presFoot')]) old.remove();
   const f = prefs.folder || '';
@@ -745,7 +746,8 @@ function renderFolders(all) {
     box.append(b);
   };
   row('', 'All notebooks', all.length);
-  row('pres', '▶︎ Presentations', presLib.list ? presLib.list.filter((p) => !p.deleted).length : '·');
+  row('pres', '▶︎ Presentations', presLib.list ? presLib.list.filter((p) => !p.deleted && p.kind !== 'design').length : '·');
+  row('design', '✦ Designs', presLib.list ? presLib.list.filter((p) => !p.deleted && p.kind === 'design').length : '·');
   if (!presLib.list && !presLib.loading) loadPresentations().then(() => { if (!$('libraryView').hidden) renderFolders(all); });
   const starred = count((r) => r.nb.star);
   if (starred) row('star', '★ Starred', starred);
@@ -887,7 +889,10 @@ async function loadPresentations(force) {
   })();
   return presLib.loading;
 }
-const openPresentation = (id, extra) => { location.href = '/slides.html#' + id + (extra || ''); };
+const openPresentation = (id, extra) => {
+  const p = (presLib.list || []).find((x) => x.id === id);
+  location.href = (p && p.kind === 'design' ? '/design#' : '/slides.html#') + id + (extra || '');
+};
 // a slide picture for the card (fetched with the key, kept for the session)
 function presThumb(p, box) {
   const key = p.id + ':' + p.updated;
@@ -902,14 +907,15 @@ function presCard(p) {
   const menu = button('⋯', (e) => { e.stopPropagation(); presMenu(p); }, 'more', { 'aria-label': 'Presentation options' });
   const pic = el('div', { class: 'book slideBook' + (p.deleted ? ' gone' : '') });
   presThumb(p, pic);
-  if (!p.thumb) pic.append(el('span', { class: 'slideBookEmpty' }, '▶︎'));
+  if (!p.thumb) pic.append(el('span', { class: 'slideBookEmpty' }, p.kind === 'design' ? '✦' : '▶︎'));
+  if (p.kind === 'design' && p.size) { pic.classList.add('designBook'); pic.style.aspectRatio = p.size[0] + ' / ' + p.size[1]; if (p.size[1] > p.size[0]) pic.classList.add('tall'); }
   const shared = p.edit || p.view;
   const when = p.updated ? new Date(p.updated * (p.updated < 1e12 ? 1000 : 1)).toLocaleDateString() : '';
   const card = el('div', { class: 'card presCard', role: 'button', tabindex: '0', 'aria-label': p.title || 'Presentation' },
     pic,
     el('div', { class: 'cardTitle' }, p.title || 'Untitled presentation'),
     el('div', { class: 'cardMeta' },
-      el('span', { class: 'meta' }, (p.slides || 0) + (p.slides === 1 ? ' slide' : ' slides') + (when ? ' · ' + when : ''), shared ? el('span', { class: 'sharedMark', title: p.edit ? 'Anyone with the link can edit' : 'Anyone with the link can look' }, p.edit ? ' · shared' : ' · shared to look') : null),
+      el('span', { class: 'meta' }, (p.slides || 0) + (p.kind === 'design' ? (p.slides === 1 ? ' page' : ' pages') : (p.slides === 1 ? ' slide' : ' slides')) + (when ? ' · ' + when : ''), shared ? el('span', { class: 'sharedMark', title: p.edit ? 'Anyone with the link can edit' : 'Anyone with the link can look' }, p.edit ? ' · shared' : ' · shared to look') : null),
       menu));
   const go = () => { if (p.deleted) presMenu(p); else openPresentation(p.id); };
   card.addEventListener('click', go);
@@ -919,10 +925,12 @@ function presCard(p) {
 async function renderPresentations() {
   const shelf = $('shelf');
   const q = $('search').value.trim().toLowerCase();
-  $('shelfTitle').textContent = presLib.showDeleted ? 'Deleted presentations' : 'Presentations';
+  const designs = prefs.folder === 'design';
+  const word = designs ? 'designs' : 'presentations';
+  $('shelfTitle').textContent = presLib.showDeleted ? 'Deleted ' + word : designs ? 'Designs' : 'Presentations';
   if (!presLib.list) { shelf.replaceChildren(el('p', { class: 'empty' }, 'Looking on the Pi…')); await loadPresentations(); }
-  if (prefs.folder !== 'pres') return;
-  const all = presLib.list || [];
+  if (prefs.folder !== 'pres' && prefs.folder !== 'design') return;
+  const all = (presLib.list || []).filter((p) => (p.kind === 'design') === designs);
   const sortBy = prefs.sortBy || 'updated';
   const recs = all.filter((p) => !!p.deleted === presLib.showDeleted && (!q || (p.title || '').toLowerCase().includes(q)))
     .sort((a, b) => (sortBy === 'title' ? (a.title || '').localeCompare(b.title || '') : sortBy === 'created' ? (b.created || 0) - (a.created || 0) : (b.updated || 0) - (a.updated || 0)));
@@ -930,18 +938,18 @@ async function renderPresentations() {
   const gone = all.filter((p) => p.deleted).length;
   const e = $('emptyShelf');
   e.hidden = recs.length > 0;
-  e.replaceChildren(presLib.error ? presLib.error : presLib.showDeleted ? 'Nothing deleted.' : q ? 'No presentation has that name.' : 'No presentations yet. Make one with ',
-    ...(presLib.error || presLib.showDeleted || q ? [] : [el('b', {}, 'New presentation'), '.']));
+  e.replaceChildren(presLib.error ? presLib.error : presLib.showDeleted ? 'Nothing deleted.' : q ? 'Nothing has that name.' : 'No ' + word + ' yet. Make one with ',
+    ...(presLib.error || presLib.showDeleted || q ? [] : [el('b', {}, designs ? 'New design' : 'New presentation'), '.']));
   const foot = el('div', { class: 'presFoot' });
-  if (gone || presLib.showDeleted) foot.append(button(presLib.showDeleted ? '‹ Back to presentations' : 'Deleted presentations (' + gone + ')', () => { presLib.showDeleted = !presLib.showDeleted; renderShelf(); }, 'flat'));
+  if (gone || presLib.showDeleted) foot.append(button(presLib.showDeleted ? '‹ Back to ' + word : 'Deleted ' + word + ' (' + gone + ')', () => { presLib.showDeleted = !presLib.showDeleted; renderShelf(); }, 'flat'));
   shelf.after(foot);
   for (const old of [...document.querySelectorAll('.presFoot')]) if (old !== foot) old.remove();
 }
 async function presMenu(p) {
   const items = p.deleted
     ? [button('Bring it back', () => close2('restore'), 'primary'), button('Delete forever…', () => close2('forever'), 'danger')]
-    : [button('Open', () => close2('open')), button('Present', () => close2('present')), button('Share link…', () => close2('share')),
-      button('Rename', () => close2('rename')), button('Make a copy', () => close2('copy')), button('Download as PowerPoint', () => close2('pptx')),
+    : [button('Open', () => close2('open')), button(p.kind === 'design' ? 'Play' : 'Present', () => close2('present')), button('Share link…', () => close2('share')),
+      button('Rename', () => close2('rename')), button('Make a copy', () => close2('copy')), p.kind === 'design' ? null : button('Download as PowerPoint', () => close2('pptx')),
       button('Delete…', () => close2('delete'), 'danger')];
   let close2 = () => {};
   const r = await modal(p.title || 'Presentation', (b, close) => { close2 = close; b.append(el('div', { class: 'list' }, ...items)); });
@@ -970,6 +978,34 @@ async function presMenu(p) {
   } catch (e) { toast('That didn’t work: ' + e.message); }
   await loadPresentations(true);
   renderShelf();
+}
+// a new design: first its size
+const DESIGN_SIZES_LIB = [['Instagram post', 1080, 1080], ['Instagram portrait', 1080, 1350], ['Story or reel', 1080, 1920], ['Video (1080p)', 1920, 1080], ['YouTube thumbnail', 1280, 720],
+  ['Facebook post', 1200, 630], ['X post', 1600, 900], ['Pinterest pin', 1000, 1500], ['Presentation', 1920, 1080], ['Poster (A3)', 1123, 1587], ['A4 portrait', 794, 1123], ['Flyer (A5)', 559, 794],
+  ['Business card', 1050, 600], ['Logo', 500, 500], ['Invitation', 1500, 2100], ['Web banner', 1200, 300]];
+async function newDesignFromLibrary(file) {
+  let size = null, name = 'design';
+  if (file && /^image\//.test(file.type)) {
+    try { const b = await createImageBitmap(file); const k = Math.min(1, 2400 / Math.max(b.width, b.height)); size = [Math.max(50, Math.round(b.width * k)), Math.max(50, Math.round(b.height * k))]; b.close && b.close(); } catch (e) { /* the picker below */ }
+  }
+  if (!size) {
+    const grid = el('div', { class: 'list designSizes' });
+    const r = await modal(file ? 'What size?' : 'New design', (b, close) => {
+      for (const [n, w, h] of DESIGN_SIZES_LIB) {
+        const k = 28 / Math.max(w, h);
+        grid.append(button([el('i', { class: 'szBox', style: { width: Math.max(5, w * k) + 'px', height: Math.max(5, h * k) + 'px' } }), el('span', {}, n), el('small', {}, w + ' × ' + h)], () => close([n, w, h])));
+      }
+      b.append(grid, buttonsRow(button('Cancel', () => close(null))));
+    });
+    if (!r) return;
+    name = r[0].toLowerCase(); size = [r[1], r[2]];
+  }
+  try {
+    const title = file ? file.name.replace(/\.[^.]+$/, '') : 'Untitled ' + name;
+    const r = await api('POST', 'api/pres', { title, kind: 'design', size });
+    if (file) await handoffPut(r.id, file);
+    location.href = '/design#' + r.id;
+  } catch (e) { toast(e.auth ? 'The key was refused' : 'A new design needs a connection to the Pi'); }
 }
 async function newPresentationFromLibrary(file) {
   try {
@@ -1021,6 +1057,7 @@ const NOTEBOOK_PRESETS = [
   { name: 'Calligraphy', template: 'calligraphy', paper: 'ivory', size: 'a4land', cover: CLOTHS.Oxblood },
 ];
 $('newNotebook').addEventListener('click', async () => {
+  if (prefs.folder === 'design') { newDesignFromLibrary(); return; }
   if (prefs.folder === 'pres') { newPresentationFromLibrary(); return; }
   let cfg = Object.assign({}, NOTEBOOK_PRESETS[1]);
   let folder = folderById(prefs.folder) ? prefs.folder : '';
@@ -1072,6 +1109,7 @@ $('newNotebook').addEventListener('click', async () => {
 });
 
 $('importBtn').addEventListener('click', async () => {
+  if (prefs.folder === 'design') { const f = await pickFiles('image/*,' + PRES_ACCEPT, false); if (f.length) newDesignFromLibrary(f[0]); return; }
   if (prefs.folder === 'pres') { const f = await pickFiles(PRES_ACCEPT, false); if (f.length) newPresentationFromLibrary(f[0]); return; }
   const picked = await pickFiles('image/*,application/pdf,.pinotes,application/json,' + OFFICE_ACCEPT, true);
   if (!picked.length) return;

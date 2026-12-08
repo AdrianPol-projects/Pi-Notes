@@ -307,7 +307,8 @@ const SHAPE_GROUPS = [
 ];
 const shapeName = (k) => k.replace(/^flowChart/, '').replace(/^math/, '').replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase()).replace('Rt ', 'Right ').replace('Snip1', 'Snipped').replace('Round2 Same', 'Round top');
 const LINE_KINDS = [['line:plain:straight', 'Line'], ['line:arrow:straight', 'Arrow'], ['line:double:straight', 'Double arrow'], ['line:plain:elbow', 'Elbow connector'], ['line:arrow:elbow', 'Elbow arrow'], ['line:plain:curve', 'Curve'], ['line:arrow:curve', 'Curved arrow']];
-const CHART_KINDS = [['column', 'Column'], ['bar', 'Bar'], ['line', 'Line'], ['area', 'Area'], ['scatter', 'Scatter'], ['pie', 'Pie'], ['doughnut', 'Doughnut']];
+const CHART_KINDS = [['column', 'Column'], ['bar', 'Bar'], ['line', 'Line'], ['area', 'Area'], ['step', 'Step line'], ['scatter', 'Scatter'], ['combo', 'Columns and lines'], ['waterfall', 'Waterfall'],
+  ['pie', 'Pie'], ['doughnut', 'Doughnut'], ['polar', 'Polar area'], ['radar', 'Radar'], ['funnel', 'Funnel'], ['progress', 'Progress ring'], ['gauge', 'Gauge']];
 function shapeIcon(kind, w, h) {
   const c = el('canvas', { width: (w || 30) * 2, height: (h || 24) * 2 });
   const ctx = c.getContext('2d');
@@ -1102,13 +1103,16 @@ async function backToLibrary() {
   await Promise.race([saveThumbNow(true), new Promise((r) => setTimeout(r, 1500))]);
   location.href = '/';
 }
+// the page strip of a design runs across; the slide list runs down
+const listAcross = () => document.body.classList.contains('design');
+const along = (e) => (listAcross() ? e.clientX : e.clientY);
 function wireThumb(item) {
   const id = () => item.dataset.id;
   let press = null;
   item.addEventListener('pointerdown', (e) => {
     if (e.button > 0) return;
     const sid = id();
-    press = { x: e.clientY, y0: e.clientY, x0: e.clientX, t: Date.now(), drag: false, pid: e.pointerId, touch: e.pointerType === 'touch' };
+    press = { x: e.clientY, y0: along(e), x0: e.clientX, t: Date.now(), drag: false, pid: e.pointerId, touch: e.pointerType === 'touch' };
     if (e.shiftKey && listAnchor) {
       const ids = order();
       const a = ids.indexOf(listAnchor), b = ids.indexOf(sid);
@@ -1124,7 +1128,7 @@ function wireThumb(item) {
   });
   item.addEventListener('pointermove', (e) => {
     if (!press || e.pointerId !== press.pid || !canEdit()) return;
-    const dy = e.clientY - press.y0;
+    const dy = along(e) - press.y0;
     if (!press.drag) {
       if (Math.abs(dy) < 8 || (press.touch && Date.now() - press.t < 350)) { if (press.touch && Math.abs(dy) > 8) { clearTimeout(press.long); press = null; } return; }
       press.drag = true;
@@ -1133,9 +1137,10 @@ function wireThumb(item) {
       for (const sid of chosenSlides()) { const it = $('slideList').querySelector('.thumb[data-id="' + sid + '"]'); if (it) it.classList.add('dragging'); }
     }
     e.preventDefault();
-    showDropLine(e.clientY);
+    showDropLine(along(e));
     const lr = $('slideList').getBoundingClientRect();
-    if (e.clientY < lr.top + 30) $('slideList').scrollTop -= 12; else if (e.clientY > lr.bottom - 30) $('slideList').scrollTop += 12;
+    if (listAcross()) { if (e.clientX < lr.left + 30) $('slideList').scrollLeft -= 12; else if (e.clientX > lr.right - 30) $('slideList').scrollLeft += 12; }
+    else if (e.clientY < lr.top + 30) $('slideList').scrollTop -= 12; else if (e.clientY > lr.bottom - 30) $('slideList').scrollTop += 12;
   });
   const end = (e) => {
     if (!press || e.pointerId !== press.pid) return;
@@ -1161,7 +1166,7 @@ function showDropLine(y) {
   if (!line) line = el('div', { class: 'dropLine' });
   const items = [...list.querySelectorAll('.thumb')];
   let before = null;
-  for (const it of items) { const r = it.getBoundingClientRect(); if (y < r.top + r.height / 2) { before = it; break; } }
+  for (const it of items) { const r = it.getBoundingClientRect(); if (listAcross() ? y < r.left + r.width / 2 : y < r.top + r.height / 2) { before = it; break; } }
   line.dataset.before = before ? before.dataset.id : '';
   if (before) list.insertBefore(line, before); else { const add = list.querySelector('.addSlide'); list.insertBefore(line, add || null); }
 }
@@ -1385,6 +1390,28 @@ function lineEditor(line, onSet, isLine) {
   }
   return out;
 }
+// a text effect: shadow, neon, outline… (o.tfx: { k, c, amt })
+function textFxEditor(shapes) {
+  const fx = shapes[0].tfx || {};
+  const k = fx.k || 'none';
+  const set = (p) => setProps((o) => { const n = Object.assign({}, o.tfx || {}, p); return { tfx: n.k && n.k !== 'none' ? n : null }; }, shapes);
+  const grid = el('div', { class: 'fxGrid' });
+  for (const [key, name] of TEXT_FX) {
+    const c = el('canvas', { width: 120, height: 60 });
+    const ctx = c.getContext('2d');
+    ctx.scale(2, 2);
+    const o = { id: 'p', type: 'shape', shape: 'rect', tb: true, x: 0, y: 0, w: 60, h: 30, text: [{ insert: 'Ag\n' }], td: { s: 20, b: true, c: key === 'hollow' || key === 'splice' ? '#1b2230' : '#2747b8', al: 'center' }, va: 'middle', tfx: key === 'none' ? null : { k: key } };
+    try { drawObject(ctx, o, { th: theme(), px: 2 }); } catch (e) { /* */ }
+    grid.append(button([c, el('span', { text: name })], () => set({ k: key }), k === key ? 'on' : ''));
+  }
+  const out = [grid];
+  if (k !== 'none') {
+    if (k !== 'lift' && k !== 'glitch') out.push(row('Colour', colorButton(fx.c || null, (c) => set({ c: c || undefined }), { none: true })));
+    if (k === 'gradient') out.push(row('To', colorButton(fx.c2 || '@a2', (c) => set({ c2: c || undefined }))));
+    if (k !== 'highlight' && k !== 'gradient') out.push(row('Strength', ...slider(0.2, 3, 0.1, fx.amt != null ? fx.amt : 1, (amt) => set({ amt }), (v) => Math.round(v * 100) + '%')));
+  }
+  return out;
+}
 function shadowEditor(objs) {
   const s = objs[0].shadow;
   const out = [checkbox('Shadow', !!s, (on) => setProps({ shadow: on ? { b: 10, x: 3, y: 5, a: 0.3 } : null }, objs))];
@@ -1441,6 +1468,7 @@ function formatPanel(body) {
       t.push(row('Line spacing', ...slider(0.8, 3, 0.05, L.lh || 1.2, (v) => setTextLook({ lh: v }, shapes), (v) => v.toFixed(2))));
     }
     body.append(sec('Text', ...t));
+    if (shapes.length) body.append(sec('Text effect', ...textFxEditor(shapes)));
   }
   const pics = objs.filter((o) => o.type === 'image');
   if (pics.length) {
@@ -1479,12 +1507,36 @@ function formatPanel(body) {
     kind.addEventListener('change', () => upd({ kind: kind.value }));
     const title = el('input', { type: 'text', value: ch.title || '', placeholder: 'No title', maxlength: 200 });
     title.addEventListener('change', () => upd({ title: title.value.trim() || undefined }));
-    body.append(sec('Chart', button('Edit the numbers…', () => chartDialog(one.id), 'primary'), row('Kind', kind), row('Title', title),
-      row('Key', seg([['bottom', 'Below'], ['right', 'Right'], ['top', 'Above'], ['none', 'None']], ch.legend || 'bottom', (legend) => upd({ legend }))),
-      checkbox('Show the numbers', !!ch.values, (v) => upd({ values: v || undefined })), checkbox('Lines across', ch.grid !== false, (v) => upd({ grid: v ? undefined : false })),
-      checkbox('Stacked', !!ch.stacked, (v) => upd({ stacked: v || undefined })),
-      row('Text size', ...slider(8, 28, 1, ch.fs || 12, (fs) => upd({ fs }))),
-      row('Background', ...fillEditor(one.fill, (fill) => setProps({ fill }, [one])).slice(0, 2))));
+    const k0 = ch.kind || 'column';
+    const axes = !['pie', 'doughnut', 'polar', 'funnel', 'radar', 'progress', 'gauge'].includes(k0);
+    const lineish = ['line', 'area', 'step', 'scatter', 'combo'].includes(k0);
+    const fmt = ch.fmt || {};
+    const updFmt = (p) => upd({ fmt: Object.assign({}, fmt, p) });
+    const txt = (val, ph, fn, w) => { const i = el('input', { type: 'text', value: val || '', placeholder: ph, maxlength: 200, style: w ? { width: w } : {} }); i.addEventListener('change', () => fn(i.value.trim() || undefined)); return i; };
+    const pal = el('select', {}, CHART_PALETTE_NAMES.map(([k, n]) => el('option', { value: k, selected: (ch.palette || '') === k }, n)));
+    pal.addEventListener('change', () => upd({ palette: pal.value || undefined }));
+    const parts = [button('Edit the numbers…', () => chartDialog(one.id), 'primary'), row('Kind', kind), row('Title', title), row('Colours', pal),
+      row('Key', seg([['bottom', 'Below'], ['right', 'Right'], ['top', 'Above'], ['left', 'Left'], ['none', 'None']], ch.legend || (['pie', 'doughnut', 'polar', 'funnel'].includes(k0) ? 'right' : 'bottom'), (legend) => upd({ legend }))),
+      checkbox('Show the numbers', k0 === 'pie' || k0 === 'doughnut' || k0 === 'polar' || k0 === 'funnel' || k0 === 'waterfall' ? ch.values !== false : !!ch.values, (v) => upd({ values: v })),
+      row('Text size', ...slider(8, 40, 1, ch.fs || 12, (fs) => upd({ fs }))),
+      row('Text colour', colorButton(ch.tc || '@text', (c) => upd({ tc: c || undefined })))];
+    if (k0 === 'pie' || k0 === 'doughnut') parts.push(checkbox('As percentages', !!ch.pct, (v) => upd({ pct: v || undefined })));
+    if (k0 === 'doughnut' || k0 === 'progress') parts.push(row('Hole', ...slider(10, 90, 1, Math.round((ch.hole != null ? ch.hole : k0 === 'progress' ? 0.78 : 0.55) * 100), (v) => upd({ hole: v / 100 }), (v) => v + '%')));
+    if (k0 === 'doughnut') parts.push(row('In the middle', txt(ch.center, 'Nothing', (v) => upd({ center: v }))));
+    if (k0 === 'progress' || k0 === 'gauge') parts.push(row('Out of', num(ch.max || 100, (v) => upd({ max: Math.max(0.0001, v) }), { min: 0 })));
+    if (axes) {
+      parts.push(checkbox('Lines across', ch.grid !== false, (v) => upd({ grid: v ? undefined : false })), checkbox('Numbers along the side', ch.axes !== false, (v) => upd({ axes: v ? undefined : false })));
+      if (['column', 'bar', 'area'].includes(k0)) parts.push(row('Stacked', seg([['', 'No'], ['1', 'Stacked'], ['percent', '100%']], ch.stacked === 'percent' ? 'percent' : ch.stacked ? '1' : '', (v) => upd({ stacked: v === 'percent' ? 'percent' : v ? true : undefined }))));
+      if (['column', 'bar', 'combo', 'waterfall', 'funnel'].includes(k0)) parts.push(checkbox('Round corners', !!ch.rounded, (v) => upd({ rounded: v || undefined })));
+      if (['column', 'bar', 'combo'].includes(k0)) parts.push(row('Gap', ...slider(0, 80, 5, Math.round((ch.gap != null ? ch.gap : 0.2) * 100), (v) => upd({ gap: v / 100 }), (v) => v + '%')));
+      if (lineish) parts.push(checkbox('Smooth lines', !!ch.smooth, (v) => upd({ smooth: v || undefined })), checkbox('Dots on the line', ch.markers !== false, (v) => upd({ markers: v ? undefined : false })), row('Line width', ...slider(1, 10, 0.5, ch.lw || 2.5, (lw) => upd({ lw }))));
+      parts.push(row('Across title', txt(ch.xTitle, 'None', (v) => upd({ xTitle: v }))), row('Up title', txt(ch.yTitle, 'None', (v) => upd({ yTitle: v }))));
+    }
+    parts.push(row('Numbers', txt(fmt.pre, 'Before ($)', (v) => updFmt({ pre: v }), '70px'), txt(fmt.suf, 'After (%)', (v) => updFmt({ suf: v }), '70px')),
+      row('Decimals', seg([['', 'Auto'], ['0', '0'], ['1', '1'], ['2', '2']], fmt.dp != null ? String(fmt.dp) : '', (v) => updFmt({ dp: v === '' ? undefined : +v }))),
+      checkbox('Thousands with commas', !!fmt.sep, (v) => updFmt({ sep: v || undefined })),
+      row('Background', ...fillEditor(one.fill, (fill) => setProps({ fill }, [one])).slice(0, 2)));
+    body.append(sec('Chart', ...parts));
   }
   void charts;
   const inks = objs.filter((o) => o.type === 'ink');
@@ -1548,7 +1600,7 @@ function animatePanel(body) {
   const anims = v.anims;
   const add = (kind) => (e) => openMenu(e.currentTarget, EFFECTS[kind].map(([fx, n]) => [n, () => addAnim(objs, kind, fx)]));
   body.append(sec('Add an effect', objs.length ? el('div', { class: 'iconRow' },
-    button('+ Entrance', add('in'), '', { disabled: !ed }), button('+ Emphasis', add('em'), '', { disabled: !ed }), button('+ Exit', add('out'), '', { disabled: !ed })) : el('p', { class: 'hint', text: 'Choose something on the slide, then add how it comes in, stands out or leaves.' }),
+    button('+ Entrance', add('in'), '', { disabled: !ed }), button('+ Emphasis', add('em'), '', { disabled: !ed }), button('+ Exit', add('out'), '', { disabled: !ed }), button('+ Loop', add('loop'), '', { disabled: !ed, title: 'Goes on and on while the slide shows' })) : el('p', { class: 'hint', text: 'Choose something on the slide, then add how it comes in, stands out or leaves.' }),
   el('div', { class: 'iconRow', style: { marginTop: '6px' } }, button('▶ Preview', () => previewAnims(), '', { disabled: !anims.length }), button('Present this slide', () => startShow(curId)))));
   const list = el('div', { class: 'animList' });
   const steps = animSteps(anims, new Set(v.objs.map((o) => o.id)));
@@ -1571,9 +1623,16 @@ function animatePanel(body) {
       const upd = (p) => updateAnim(a.id, p);
       const fxSel = el('select', {}, EFFECTS[a.kind].map(([k, n]) => el('option', { value: k, selected: a.fx === k }, n)));
       fxSel.addEventListener('change', () => upd({ fx: fxSel.value }));
-      card.append(row('Effect', fxSel), row('Starts', seg([['click', 'On click'], ['with', 'With previous'], ['after', 'After previous']], a.trig || 'click', (trig) => upd({ trig }))));
-      if (/fly|wipe|float|split/.test(a.fx) || (a.kind === 'em' && a.fx === 'spin')) {
-        const dirs = a.fx === 'split' ? [['v', 'Across'], ['h', 'Up-down']] : a.fx === 'float' ? [['up', 'Up'], ['down', 'Down']] : a.fx === 'spin' ? [['cw', 'Clockwise'], ['ccw', 'Back']] : a.fx === 'wipe' ? [['left', 'From left'], ['right', 'From right'], ['up', 'From below'], ['down', 'From above']] : [['bottom', 'Below'], ['left', 'Left'], ['right', 'Right'], ['top', 'Above']];
+      card.append(row('Effect', fxSel));
+      if (a.kind !== 'loop') card.append(row('Starts', seg([['click', 'On click'], ['with', 'With previous'], ['after', 'After previous']], a.trig || 'click', (trig) => upd({ trig }))));
+      if (a.kind === 'loop') {
+        card.append(row('Each round', ...slider(0.2, 6, 0.1, a.dur || 1.2, (dur) => upd({ dur }), (x) => x.toFixed(1) + ' s')));
+        card.append(row('Strength', ...slider(0.2, 3, 0.1, a.amt != null ? a.amt : 1, (amt) => upd({ amt }), (x) => Math.round(x * 100) + '%')));
+        list.append(card);
+        return;
+      }
+      if (/fly|wipe|float|split|pan|drift|skate/.test(a.fx) || (a.kind === 'em' && a.fx === 'spin')) {
+        const dirs = /pan|drift|skate/.test(a.fx) ? [['left', 'From left'], ['right', 'From right'], ['top', 'From above'], ['bottom', 'From below']] : a.fx === 'split' ? [['v', 'Across'], ['h', 'Up-down']] : a.fx === 'float' ? [['up', 'Up'], ['down', 'Down']] : a.fx === 'spin' ? [['cw', 'Clockwise'], ['ccw', 'Back']] : a.fx === 'wipe' ? [['left', 'From left'], ['right', 'From right'], ['up', 'From below'], ['down', 'From above']] : [['bottom', 'Below'], ['left', 'Left'], ['right', 'Right'], ['top', 'Above']];
         card.append(row('Direction', seg(dirs, a.dir || dirs[0][0], (dir) => upd({ dir }))));
       }
       card.append(row('Takes', ...slider(0.1, 5, 0.1, a.dur || 0.5, (dur) => upd({ dur }), (x) => x.toFixed(1) + ' s')));
@@ -1586,7 +1645,7 @@ function animatePanel(body) {
 function addAnim(objs, kind, fx) {
   change(() => {
     const an = slideY(curId).get('anims');
-    an.push(objs.map((o, i) => ({ id: uid(), obj: o.id, kind, fx, trig: i === 0 ? 'click' : 'with', dur: fx === 'appear' || fx === 'disappear' ? 0 : 0.5, dir: fx === 'fly' ? 'bottom' : undefined })));
+    an.push(objs.map((o, i) => ({ id: uid(), obj: o.id, kind, fx, trig: kind === 'loop' ? undefined : i === 0 ? 'click' : 'with', dur: kind === 'loop' ? 1.2 : fx === 'appear' || fx === 'disappear' ? 0 : fx === 'typewriter' ? 1.5 : 0.5, dir: fx === 'fly' ? 'bottom' : undefined })).map((a) => { if (a.trig === undefined) delete a.trig; if (a.dir === undefined) delete a.dir; return a; }));
   });
   const v = slideView(curId);
   prefs.openAnim = v.anims[v.anims.length - 1] && v.anims[v.anims.length - 1].id;
@@ -2005,13 +2064,22 @@ function insertChart(kind, rect) {
   if (!canEdit()) return;
   const [W, H] = slideSize();
   const w = rect && rect.w > 60 ? rect.w : W * 0.6, h = rect && rect.h > 40 ? rect.h : H * 0.55;
-  const pie = kind === 'pie' || kind === 'doughnut';
-  const chart = pie ? { kind, labels: ['North', 'South', 'East', 'West'], series: [{ name: 'Share', values: [38, 24, 22, 16] }], legend: 'right', values: true }
-    : kind === 'scatter' ? { kind, labels: ['1', '2', '3', '4', '5', '6'], series: [{ name: 'Measured', values: [2.1, 3.9, 6.2, 7.8, 10.1, 12.2] }], legend: 'none' }
-      : { kind, labels: ['Q1', 'Q2', 'Q3', 'Q4'], series: [{ name: 'This year', values: [42, 55, 61, 74] }, { name: 'Last year', values: [35, 41, 52, 58] }], legend: 'bottom' };
+  const chart = chartSample(kind);
   const ids = addObjects([{ type: 'chart', x: round2(rect && rect.w > 60 ? rect.x : (W - w) / 2), y: round2(rect && rect.h > 40 ? rect.y : (H - h) / 2 + 20), w: round2(w), h: round2(h), chart }]);
   if (ids[0]) chartDialog(ids[0]);
 }
+// what a new chart of a kind shows first
+function chartSample(kind) {
+  if (['pie', 'doughnut', 'polar', 'funnel'].includes(kind)) return kind === 'funnel' ? { kind, labels: ['Visits', 'Sign-ups', 'Trials', 'Paid'], series: [{ name: 'People', values: [1200, 640, 310, 140] }], legend: 'none' }
+    : { kind, labels: ['North', 'South', 'East', 'West'], series: [{ name: 'Share', values: [38, 24, 22, 16] }], legend: 'right', values: true, pct: kind !== 'polar' };
+  if (kind === 'progress') return { kind, labels: ['Done'], series: [{ name: 'Done', values: [72] }], max: 100, legend: 'none' };
+  if (kind === 'gauge') return { kind, labels: ['Score'], series: [{ name: 'Score', values: [640] }], max: 1000, legend: 'none' };
+  if (kind === 'waterfall') return { kind, labels: ['Start', 'Sales', 'Services', 'Costs', 'Tax', 'End'], series: [{ name: 'Cash', values: [120, 60, 25, -70, -18, 0] }], totals: [5], values: true, legend: 'none' };
+  if (kind === 'scatter') return { kind, labels: ['1', '2', '3', '4', '5', '6'], series: [{ name: 'Measured', values: [2.1, 3.9, 6.2, 7.8, 10.1, 12.2] }], legend: 'none' };
+  if (kind === 'radar') return { kind, labels: ['Speed', 'Power', 'Range', 'Comfort', 'Price'], series: [{ name: 'Model A', values: [8, 6, 7, 5, 6] }, { name: 'Model B', values: [6, 8, 5, 7, 8] }], legend: 'bottom' };
+  return { kind, labels: ['Q1', 'Q2', 'Q3', 'Q4'], series: [{ name: 'This year', values: [42, 55, 61, 74] }, { name: 'Last year', values: [35, 41, 52, 58] }], legend: 'bottom' };
+}
+const CHART_PALETTE_NAMES = [['', 'Theme'], ['vivid', 'Vivid'], ['pastel', 'Pastel'], ['warm', 'Warm'], ['cool', 'Cool'], ['earth', 'Earth'], ['mono', 'Grey'], ['neon', 'Neon']];
 function chartDialog(id) {
   const o = objOf(id);
   if (!o || !canEdit()) return;

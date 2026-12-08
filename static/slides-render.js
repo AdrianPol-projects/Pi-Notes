@@ -615,39 +615,138 @@ function textHeightFor(o, th) {
   return Math.max(place.look.s * 1.2 + ins[1] + ins[3], place.lay.h + ins[1] + ins[3]);
 }
 
+// text effects (o.tfx: { k, c, amt }) and reveals (opts.reveal: { mode: type|words|lines|baseline|letters, p })
+const TEXT_FX = [['none', 'None'], ['shadow', 'Shadow'], ['lift', 'Lift'], ['hollow', 'Hollow'], ['outline', 'Outline'], ['splice', 'Splice'], ['echo', 'Echo'], ['glitch', 'Glitch'], ['neon', 'Neon'], ['highlight', 'Background'], ['gradient', 'Gradient']];
 function drawTextLayout(ctx, place, th, opts) {
   const { lay, x, y, look } = place;
   const defColor = col(look.c, th) || th.text;
+  const tfx = opts && opts.fx && opts.fx.k && opts.fx.k !== 'none' && !opts.hint ? opts.fx : null;
+  const px = (opts && opts.px) || 1;
+  const rv = opts && opts.reveal && !opts.hint ? opts.reveal : null;
+  const base = ctx.globalAlpha;
   ctx.textBaseline = 'alphabetic';
-  for (const ln of lay.lines) {
-    if (ln.marker) {
+  // how much of the text is out: letters, words and lines counted in reading order
+  let chars = Infinity, words = 0, wordsTotal = 0, charsTotal = 0;
+  if (rv) {
+    for (const ln of lay.lines) for (const f of ln.frags) { charsTotal += f.text.length; if (!f.space) wordsTotal++; }
+    if (rv.mode === 'type') chars = Math.floor(charsTotal * Math.max(0, Math.min(1, rv.p)) + 1e-6);
+  }
+  const fc = tfx ? col(tfx.c, th) : null;
+  const amt = tfx && tfx.amt != null ? tfx.amt : 1;
+  let grad = null;
+  if (tfx && tfx.k === 'gradient') {
+    grad = ctx.createLinearGradient(x, y, x + place.w, y + lay.h);
+    grad.addColorStop(0, fc || col('@a1', th) || '#ef476f'); grad.addColorStop(1, col(tfx.c2, th) || col('@a2', th) || '#118ab2');
+  }
+  const paint = (text, tx, ty, c, s) => {
+    if (!tfx) { ctx.fillStyle = c; ctx.fillText(text, tx, ty); return; }
+    ctx.save();
+    switch (tfx.k) {
+      case 'shadow':
+        ctx.shadowColor = rgba(fc || '#000000', 0.55); ctx.shadowBlur = s * 0.1 * amt * px; ctx.shadowOffsetX = ctx.shadowOffsetY = s * 0.06 * amt * px;
+        ctx.fillStyle = c; ctx.fillText(text, tx, ty); break;
+      case 'lift':
+        ctx.shadowColor = 'rgba(0,0,0,' + (0.3 * amt) + ')'; ctx.shadowBlur = s * 0.35 * px; ctx.shadowOffsetY = s * 0.12 * px;
+        ctx.fillStyle = c; ctx.fillText(text, tx, ty); break;
+      case 'hollow':
+        ctx.strokeStyle = c; ctx.lineWidth = Math.max(0.5, s * 0.04 * amt); ctx.lineJoin = 'round'; ctx.strokeText(text, tx, ty); break;
+      case 'outline':
+        ctx.strokeStyle = fc || (luminance(c) > 0.5 ? '#000000' : '#ffffff'); ctx.lineWidth = Math.max(1, s * 0.12 * amt); ctx.lineJoin = 'round';
+        ctx.strokeText(text, tx, ty); ctx.fillStyle = c; ctx.fillText(text, tx, ty); break;
+      case 'splice':
+        ctx.fillStyle = fc || rgba(c, 0.35); ctx.fillText(text, tx + s * 0.06 * amt, ty + s * 0.06 * amt);
+        ctx.strokeStyle = c; ctx.lineWidth = Math.max(0.5, s * 0.035); ctx.lineJoin = 'round'; ctx.strokeText(text, tx, ty); break;
+      case 'echo':
+        ctx.fillStyle = fc || c;
+        ctx.globalAlpha = base * 0.2; ctx.fillText(text, tx + s * 0.12 * amt, ty + s * 0.12 * amt);
+        ctx.globalAlpha = base * 0.45; ctx.fillText(text, tx + s * 0.06 * amt, ty + s * 0.06 * amt);
+        ctx.globalAlpha = base; ctx.fillStyle = c; ctx.fillText(text, tx, ty); break;
+      case 'glitch': {
+        const d = s * 0.04 * amt;
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.fillStyle = 'rgba(0,229,255,0.85)'; ctx.fillText(text, tx - d, ty);
+        ctx.fillStyle = 'rgba(255,0,170,0.85)'; ctx.fillText(text, tx + d, ty);
+        ctx.fillStyle = c; ctx.fillText(text, tx, ty); break;
+      }
+      case 'neon': {
+        const g = fc || c;
+        ctx.shadowColor = g; ctx.shadowBlur = s * 0.45 * amt * px; ctx.fillStyle = g; ctx.fillText(text, tx, ty);
+        ctx.shadowBlur = s * 0.15 * px; ctx.fillStyle = mixColor(g, "#ffffff", 0.65); ctx.fillText(text, tx, ty); break;
+      }
+      case 'gradient': ctx.fillStyle = grad; ctx.fillText(text, tx, ty); break;
+      default: ctx.fillStyle = c; ctx.fillText(text, tx, ty);
+    }
+    ctx.restore();
+  };
+  const nl = lay.lines.length;
+  lay.lines.forEach((ln, li) => {
+    // a line coming in by itself
+    let la = 1, ldy = 0, clipped = false;
+    if (rv && (rv.mode === 'lines' || rv.mode === 'baseline')) {
+      const q = Math.max(0, Math.min(1, rv.p * (nl * 0.45 + 1) - li * 0.45));
+      const e = easeOut(q);
+      if (q <= 0) return;
+      la = rv.mode === 'lines' ? e : Math.min(1, q * 2);
+      ldy = (1 - e) * ln.h * (rv.mode === 'baseline' ? 1 : 0.7);
+      if (rv.mode === 'baseline') { ctx.save(); ctx.beginPath(); ctx.rect(x - 4 + ln.left - ln.left, y + ln.y - ln.h * 0.1, place.w + 8, ln.h * 1.25); ctx.clip(); clipped = true; }
+    }
+    ctx.globalAlpha = base * la;
+    if (ln.marker && chars > 0) {
       ctx.font = ln.marker.font;
       ctx.textAlign = 'right';
       ctx.fillStyle = opts && opts.hint ? rgba(defColor, 0.45) : ln.marker.kind === 'checked' || ln.marker.kind === 'unchecked' ? '#777777' : defColor;
-      ctx.fillText(ln.marker.text, x + ln.marker.x, y + ln.base);
+      ctx.fillText(ln.marker.text, x + ln.marker.x, y + ln.base + ldy);
       ctx.textAlign = 'left';
     }
     for (const f of ln.frags) {
+      if (chars <= 0) break;
+      let text = f.text;
+      if (chars < text.length) text = text.slice(0, chars);
+      if (chars !== Infinity) chars -= f.text.length;
+      let fa = 1, fdy = 0;
+      if (rv && (rv.mode === 'words' || rv.mode === 'letters') && !f.space) {
+        const q = Math.max(0, Math.min(1, rv.p * (wordsTotal * 0.35 + 1) - words * 0.35));
+        words++;
+        if (q <= 0) continue;
+        fa = easeOut(q); fdy = (1 - easeOut(q)) * f.look.s * (rv.mode === 'letters' ? -0.6 : 0.5);
+      }
+      ctx.globalAlpha = base * la * fa;
       const c = col(f.look.c, th) || defColor;
-      if (f.look.bg) {
-        const bg = col(f.look.bg, th);
-        if (bg) {
-          const [asc, desc] = fontMetrics(f.font, f.look.s);
-          ctx.fillStyle = bg;
-          ctx.fillRect(x + f.x, y + ln.base + f.dy - asc, f.w + 0.5, asc + desc);
-        }
+      const by = y + ln.base + f.dy + ldy + fdy;
+      const fw = text === f.text ? f.w : measure(f.font, text);
+      const hl = f.look.bg ? col(f.look.bg, th) : tfx && tfx.k === 'highlight' && !f.space ? fc || '#ffe066' : null;
+      if (hl) {
+        const [asc, desc] = fontMetrics(f.font, f.look.s);
+        ctx.fillStyle = hl;
+        const pad = tfx && tfx.k === 'highlight' ? f.look.s * 0.12 : 0;
+        ctx.fillRect(x + f.x - pad, by - asc - pad / 2, fw + 0.5 + pad * 2, asc + desc + pad);
       }
       if (f.space && !f.look.u && !f.look.st) continue;
       ctx.font = f.font;
-      ctx.fillStyle = c;
-      if (!f.space) ctx.fillText(f.text, x + f.x, y + ln.base + f.dy);
+      if (!f.space) paint(text, x + f.x, by, c, f.look.s);
       if (f.look.u || f.look.st) {
         ctx.fillStyle = c;
         const t = Math.max(0.6, f.look.s / 16);
-        if (f.look.u) ctx.fillRect(x + f.x, y + ln.base + f.dy + f.look.s * 0.11, f.w, t);
-        if (f.look.st) ctx.fillRect(x + f.x, y + ln.base + f.dy - f.look.s * 0.3, f.w, t);
+        if (f.look.u) ctx.fillRect(x + f.x, by + f.look.s * 0.11, fw, t);
+        if (f.look.st) ctx.fillRect(x + f.x, by - f.look.s * 0.3, fw, t);
       }
     }
+    if (clipped) ctx.restore();
+  });
+  ctx.globalAlpha = base;
+  // the typing cursor while typing
+  if (rv && rv.mode === 'type' && rv.p > 0 && rv.p < 1 && rv.caret !== false) {
+    let left = charsTotal * rv.p, cx = x, cy = y, ch = look.s;
+    for (const ln of lay.lines) {
+      for (const f of ln.frags) {
+        if (left <= 0) break;
+        const n = Math.min(left, f.text.length);
+        cx = x + f.x + (n === f.text.length ? f.w : measure(f.font, f.text.slice(0, Math.floor(n))));
+        cy = y + ln.base; ch = f.look.s;
+        left -= f.text.length;
+      }
+    }
+    ctx.fillStyle = defColor; ctx.fillRect(cx + 1, cy - ch * 0.8, Math.max(1, ch * 0.06), ch * 0.95);
   }
   if (opts && opts.hint && lay.lines.length) {
     ctx.font = fontString({ f: look.f, s: look.s * place.scale, b: look.b, i: look.i });
@@ -979,32 +1078,62 @@ function fmtNum(v) {
   if (a >= 1e4) return (v / 1e3).toFixed(a >= 1e5 ? 0 : 1).replace(/\.0$/, '') + 'k';
   return String(Math.round(v * 100) / 100);
 }
-function drawChart(ctx, o, th) {
+const CHART_PALETTES = {
+  vivid: ['#ef476f', '#ffd166', '#06d6a0', '#118ab2', '#8338ec', '#fb5607'],
+  pastel: ['#a0c4ff', '#ffadad', '#caffbf', '#fdffb6', '#bdb2ff', '#ffc6ff'],
+  warm: ['#d62828', '#f77f00', '#fcbf49', '#e76f51', '#9d0208', '#ffb703'],
+  cool: ['#0077b6', '#00b4d8', '#90e0ef', '#2a9d8f', '#3a0ca3', '#4cc9f0'],
+  earth: ['#606c38', '#283618', '#dda15e', '#bc6c25', '#8d6e63', '#a3b18a'],
+  mono: ['#1b2230', '#3d4656', '#5f6b7d', '#8792a4', '#b0b9c7', '#d5dbe3'],
+  neon: ['#ff00a0', '#00f0ff', '#faff00', '#7cff00', '#b300ff', '#ff7a00'],
+};
+// a number as the chart shows it: fmt { pre, suf, dp } (e.g. "$", "%"); short: 12k, 3.4M
+function chartNum(v, ch, short) {
+  if (!isFinite(v)) return '';
+  const f = ch.fmt || {};
+  let s;
+  if (f.dp != null && !short) s = (+v).toFixed(Math.max(0, Math.min(6, f.dp)));
+  else s = fmtNum(v);
+  if (f.sep && !short) { const [a, b] = s.split('.'); s = a.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (b ? '.' + b : ''); }
+  return (f.pre || '') + s + (f.suf || '');
+}
+// ch: { kind, labels, series: [{ name, values, c, colors }], title, legend: bottom|top|right|left|none, grid, axes,
+//       values, pct, stacked: true|'percent', smooth, markers, xTitle, yTitle, fmt, palette, rounded, hole, max, fs, tc }
+// p (0..1): how much of the chart has been built (its animation)
+function drawChart(ctx, o, th, p) {
   const ch = o.chart || {};
+  p = p == null ? 1 : Math.max(0, Math.min(1, p));
+  const ep = easeOut(p);
   const w = o.w, h = o.h;
   const series = (ch.series || []).filter((s) => s && Array.isArray(s.values));
   const labels = ch.labels || [];
-  const textC = col('@text', th), gridC = rgba(textC, 0.15);
+  const textC = col(ch.tc, th) || col('@text', th), gridC = rgba(textC, 0.15);
   const fs = ch.fs || 12;
-  const font = (s, b) => (b ? '700 ' : '400 ') + s + 'px ' + fontCss(th.bf);
-  const colorOf = (i, s) => col(s && s.c, th) || col('@a' + ((i % 6) + 1), th) || '#888';
+  const ff = fontCss(ch.font || th.bf);
+  const font = (s, b) => (b ? '700 ' : '400 ') + s + 'px ' + ff;
+  const pal = CHART_PALETTES[ch.palette];
+  const colorOf = (i, s) => col(s && s.c, th) || (pal ? pal[i % pal.length] : col('@a' + ((i % 6) + 1), th)) || '#888';
+  const pointColor = (s, si, i, byPoint) => (s && s.colors && s.colors[i] ? col(s.colors[i], th) || colorOf(byPoint ? i : si) : colorOf(byPoint ? i : si, byPoint ? null : s));
+  const kind = ch.kind || 'column';
   let top = 6, left = 6, right = w - 6, bottom = h - 6;
   ctx.textBaseline = 'middle';
   if (ch.title) {
     ctx.font = font(fs * 1.4, true); ctx.fillStyle = textC; ctx.textAlign = 'center';
-    ctx.fillText(ch.title, w / 2, top + fs * 0.8);
+    ctx.fillText(ch.title, w / 2, top + fs * 0.8, w - 12);
     top += fs * 2;
   }
-  const pie = ch.kind === 'pie' || ch.kind === 'doughnut';
-  const legendItems = pie ? labels.map((l, i) => [l, colorOf(i, (series[0] && series[0].colors) ? { c: series[0].colors[i] } : null)]) : series.map((s, i) => [s.name || 'Series ' + (i + 1), colorOf(i, s)]);
-  const legend = ch.legend || 'bottom';
+  const byPoint = ['pie', 'doughnut', 'polar', 'funnel'].includes(kind);
+  const single = kind === 'progress' || kind === 'gauge';
+  const legendItems = single ? [] : byPoint ? labels.map((l, i) => [l, pointColor(series[0], 0, i, true)]) : series.map((s, i) => [s.name || 'Series ' + (i + 1), colorOf(i, s)]);
+  const legend = ch.legend || (byPoint ? 'right' : 'bottom');
   if (legend !== 'none' && legendItems.length) {
     ctx.font = font(fs);
-    if (legend === 'right') {
+    if (legend === 'right' || legend === 'left') {
       const lw = Math.min(w * 0.35, Math.max(...legendItems.map(([l]) => measure(font(fs), String(l)))) + fs * 2);
-      let ly = (top + bottom) / 2 - legendItems.length * fs * 0.8;
-      for (const [l, c] of legendItems) { ctx.fillStyle = c; ctx.fillRect(right - lw, ly - fs * 0.35, fs * 0.7, fs * 0.7); ctx.fillStyle = textC; ctx.textAlign = 'left'; ctx.fillText(String(l), right - lw + fs, ly); ly += fs * 1.6; }
-      right -= lw + 8;
+      let ly = (top + bottom) / 2 - (legendItems.length - 1) * fs * 0.8;
+      const lx = legend === 'right' ? right - lw : left;
+      for (const [l, c] of legendItems) { ctx.fillStyle = c; ctx.fillRect(lx, ly - fs * 0.35, fs * 0.7, fs * 0.7); ctx.fillStyle = textC; ctx.textAlign = 'left'; ctx.fillText(String(l), lx + fs, ly, lw - fs); ly += fs * 1.6; }
+      if (legend === 'right') right -= lw + 8; else left += lw + 8;
     } else {
       const items = legendItems.map(([l, c]) => [String(l), c, measure(font(fs), String(l)) + fs * 2.2]);
       const total = items.reduce((a, b) => a + b[2], 0);
@@ -1014,112 +1143,259 @@ function drawChart(ctx, o, th) {
       if (legend === 'top') top += fs * 1.8; else bottom -= fs * 1.8;
     }
   }
-  if (pie) {
-    const vals = (series[0] ? series[0].values : []).map((v) => Math.max(0, +v || 0));
+  const s0 = series[0] || { values: [] };
+  // ---- one number: a ring or a gauge
+  if (single) {
+    const max = +ch.max || 100;
+    const v = Math.max(0, +s0.values[0] || 0);
+    const f = Math.min(1, v / max) * ep;
+    const c = colorOf(0, s0);
+    const cx = (left + right) / 2;
+    ctx.lineCap = ch.rounded === false ? 'butt' : 'round';
+    if (kind === 'progress') {
+      const cy = (top + bottom) / 2, r = Math.max(6, Math.min(right - left, bottom - top) / 2 - 4), lw = r * (ch.hole != null ? 1 - ch.hole : 0.22);
+      const rr = r - lw / 2;
+      ctx.lineWidth = lw; ctx.strokeStyle = rgba(c, 0.18); ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2); ctx.stroke();
+      if (f > 0) { ctx.strokeStyle = c; ctx.beginPath(); ctx.arc(cx, cy, rr, -Math.PI / 2, -Math.PI / 2 + f * Math.PI * 2); ctx.stroke(); }
+      ctx.fillStyle = textC; ctx.textAlign = 'center'; ctx.font = font(Math.max(8, r * 0.42), true);
+      ctx.fillText(ch.fmt ? chartNum(v * ep, ch) : Math.round(f / Math.max(0.0001, ep) * 100 * ep) + '%', cx, cy);
+      if (labels[0]) { ctx.font = font(Math.max(7, r * 0.14)); ctx.fillStyle = rgba(textC, 0.75); ctx.fillText(String(labels[0]), cx, cy + r * 0.33); }
+    } else {
+      const r = Math.max(6, Math.min((right - left) / 2 - 4, (bottom - top) / 1.45)), cy = top + r + ((bottom - top) - r * 1.45) / 2 + 2, lw = r * 0.2;
+      ctx.lineWidth = lw; ctx.strokeStyle = rgba(c, 0.18); ctx.beginPath(); ctx.arc(cx, cy, r - lw / 2, Math.PI, Math.PI * 2); ctx.stroke();
+      if (f > 0) { ctx.strokeStyle = c; ctx.beginPath(); ctx.arc(cx, cy, r - lw / 2, Math.PI, Math.PI + f * Math.PI); ctx.stroke(); }
+      const a = Math.PI + f * Math.PI;
+      ctx.strokeStyle = textC; ctx.lineWidth = Math.max(2, r * 0.035); ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * r * 0.62, cy + Math.sin(a) * r * 0.62); ctx.stroke();
+      ctx.fillStyle = textC; ctx.beginPath(); ctx.arc(cx, cy, Math.max(3, r * 0.06), 0, Math.PI * 2); ctx.fill();
+      ctx.textAlign = 'center'; ctx.font = font(Math.max(8, r * 0.2), true);
+      ctx.fillText(chartNum(v * ep, ch), cx, cy + r * 0.2);
+      ctx.font = font(Math.max(7, Math.min(fs, r * 0.1))); ctx.fillStyle = rgba(textC, 0.7);
+      ctx.fillText(chartNum(0, ch, true), cx - r + lw / 2, cy + r * 0.08); ctx.fillText(chartNum(max, ch, true), cx + r - lw / 2, cy + r * 0.08);
+      if (labels[0]) ctx.fillText(String(labels[0]), cx, cy + r * 0.36);
+    }
+    ctx.lineCap = 'butt';
+    return;
+  }
+  // ---- slices: pie, doughnut, polar area
+  if (kind === 'pie' || kind === 'doughnut' || kind === 'polar') {
+    const vals = s0.values.map((v) => Math.max(0, +v || 0));
     const total = vals.reduce((a, b) => a + b, 0) || 1;
+    const vmax = Math.max(...vals, 1);
     const cx = (left + right) / 2, cy = (top + bottom) / 2, r = Math.max(4, Math.min(right - left, bottom - top) / 2 - 4);
     let a = -Math.PI / 2;
+    const sweep = kind === 'polar' ? 1 : ep;
     vals.forEach((v, i) => {
-      const da = v / total * Math.PI * 2;
-      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, a, a + da); ctx.closePath();
-      ctx.fillStyle = colorOf(i, series[0] && series[0].colors ? { c: series[0].colors[i] } : null); ctx.fill();
-      ctx.strokeStyle = col('@bg', th); ctx.lineWidth = 1.5; ctx.stroke();
-      if (ch.values !== false && da > 0.25) {
-        const m = a + da / 2, rr = ch.kind === 'doughnut' ? r * 0.78 : r * 0.62;
-        ctx.fillStyle = luminance(colorOf(i)) > 0.5 ? '#000' : '#fff'; ctx.font = font(fs, true); ctx.textAlign = 'center';
-        ctx.fillText(ch.pct ? Math.round(v / total * 100) + '%' : fmtNum(v), cx + Math.cos(m) * rr, cy + Math.sin(m) * rr);
+      const da = (kind === 'polar' ? 1 / Math.max(1, vals.length) : v / total) * Math.PI * 2 * sweep;
+      const rr = kind === 'polar' ? r * Math.sqrt(v / vmax) * ep : r;
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, Math.max(0.1, rr), a, a + da); ctx.closePath();
+      const c = pointColor(s0, 0, i, true);
+      ctx.fillStyle = kind === 'polar' ? rgba(c, 0.85) : c; ctx.fill();
+      ctx.strokeStyle = col('@bg', th) || '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
+      if (ch.values !== false && da > 0.25 && p >= 1) {
+        const m = a + da / 2, tr = kind === 'doughnut' ? r * (0.5 + (ch.hole != null ? ch.hole : 0.55) / 2) : kind === 'polar' ? rr * 0.65 : r * 0.62;
+        ctx.fillStyle = luminance(c) > 0.5 ? '#000' : '#fff'; ctx.font = font(fs, true); ctx.textAlign = 'center';
+        ctx.fillText(ch.pct ? Math.round(v / total * 100) + '%' : chartNum(v, ch, true), cx + Math.cos(m) * tr, cy + Math.sin(m) * tr);
       }
       a += da;
     });
-    if (ch.kind === 'doughnut') { ctx.globalCompositeOperation = 'destination-out'; ctx.beginPath(); ctx.arc(cx, cy, r * 0.55, 0, Math.PI * 2); ctx.fill(); ctx.globalCompositeOperation = 'source-over'; }
+    if (kind === 'doughnut') {
+      ctx.save(); ctx.globalCompositeOperation = 'destination-out'; ctx.beginPath(); ctx.arc(cx, cy, r * (ch.hole != null ? ch.hole : 0.55), 0, Math.PI * 2); ctx.fill(); ctx.restore();
+      if (ch.center) { ctx.fillStyle = textC; ctx.textAlign = 'center'; ctx.font = font(Math.max(8, r * 0.22), true); ctx.fillText(String(ch.center), cx, cy); }
+    }
     return;
   }
-  const n = Math.max(labels.length, ...series.map((s) => s.values.length), 1);
-  const stacked = !!ch.stacked && (ch.kind === 'column' || ch.kind === 'bar' || ch.kind === 'area');
-  let lo = 0, hi = 0;
-  for (let i = 0; i < n; i++) {
-    let pos = 0, neg = 0;
-    for (const s of series) {
-      const v = +s.values[i] || 0;
-      if (stacked) { if (v >= 0) pos += v; else neg += v; } else { hi = Math.max(hi, v); lo = Math.min(lo, v); }
-    }
-    if (stacked) { hi = Math.max(hi, pos); lo = Math.min(lo, neg); }
+  // ---- a funnel: one bar per stage, narrowing
+  if (kind === 'funnel') {
+    const vals = s0.values.map((v) => Math.max(0, +v || 0));
+    const vmax = Math.max(...vals, 1), n = Math.max(1, vals.length);
+    const slot = (bottom - top) / n, cx = (left + right) / 2, full = right - left;
+    vals.forEach((v, i) => {
+      const bw = full * (v / vmax) * ep, y = top + slot * i;
+      const c = pointColor(s0, 0, i, true);
+      ctx.fillStyle = c;
+      const rr = ch.rounded === false ? 0 : Math.min(6, slot * 0.2);
+      const path = new Path2D(); roundRectPath(path, cx - bw / 2, y + slot * 0.06, Math.max(0.5, bw), slot * 0.88, rr); ctx.fill(path);
+      if (ch.values !== false && p >= 1) { ctx.fillStyle = luminance(c) > 0.5 ? '#000' : '#fff'; ctx.textAlign = 'center'; ctx.font = font(fs, true); ctx.fillText((labels[i] != null ? labels[i] + '  ' : '') + chartNum(v, ch), cx, y + slot / 2, Math.max(20, full - 8)); }
+    });
+    return;
   }
-  if (ch.kind === 'scatter') { lo = Math.min(lo, ...series.flatMap((s) => s.values.map((v) => +v || 0))); }
+  // ---- a radar: a web of the categories, one shape per series
+  if (kind === 'radar') {
+    const n = Math.max(3, labels.length, ...series.map((s) => s.values.length));
+    const cx = (left + right) / 2, cy = (top + bottom) / 2 + fs * 0.3, r = Math.max(6, Math.min(right - left, bottom - top) / 2 - fs * 1.6);
+    const vmax = Math.max(...series.flatMap((s) => s.values.map((v) => +v || 0)), 1);
+    const step = niceStep(vmax, 4), hi = Math.ceil(vmax / step) * step;
+    const ang = (i) => -Math.PI / 2 + i / n * Math.PI * 2;
+    ctx.strokeStyle = gridC; ctx.lineWidth = 1;
+    for (let v = step; v <= hi + step / 2; v += step) {
+      ctx.beginPath();
+      for (let i = 0; i <= n; i++) { const rr = r * v / hi; const x = cx + Math.cos(ang(i)) * rr, y = cy + Math.sin(ang(i)) * rr; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+      ctx.stroke();
+    }
+    ctx.fillStyle = rgba(textC, 0.85); ctx.font = font(fs);
+    for (let i = 0; i < n; i++) {
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ang(i)) * r, cy + Math.sin(ang(i)) * r); ctx.stroke();
+      const lx = cx + Math.cos(ang(i)) * (r + fs * 0.9), ly = cy + Math.sin(ang(i)) * (r + fs * 0.9);
+      ctx.textAlign = Math.abs(Math.cos(ang(i))) < 0.2 ? 'center' : Math.cos(ang(i)) > 0 ? 'left' : 'right';
+      ctx.fillText(labels[i] != null ? String(labels[i]) : '', lx, ly);
+    }
+    series.forEach((s, si) => {
+      const c = colorOf(si, s);
+      ctx.beginPath();
+      for (let i = 0; i <= n; i++) { const v = (+s.values[i % n] || 0) * ep; const x = cx + Math.cos(ang(i)) * r * v / hi, y = cy + Math.sin(ang(i)) * r * v / hi; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+      ctx.fillStyle = rgba(c, 0.25); ctx.fill(); ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.stroke();
+    });
+    return;
+  }
+  // ---- along two axes: column, bar, line, area, scatter, combo, waterfall, step
+  const n = Math.max(labels.length, ...series.map((s) => s.values.length), 1);
+  const percent = ch.stacked === 'percent' && ['column', 'bar', 'area'].includes(kind);
+  const stacked = (!!ch.stacked || percent) && ['column', 'bar', 'area'].includes(kind);
+  const totals = new Array(n).fill(0);
+  if (percent) for (let i = 0; i < n; i++) for (const s of series) totals[i] += Math.abs(+s.values[i] || 0);
+  const val = (s, i) => { const v = +s.values[i] || 0; return percent ? (totals[i] ? v / totals[i] * 100 : 0) : v; };
+  let lo = 0, hi = 0;
+  if (kind === 'waterfall') {
+    let run = 0;
+    for (let i = 0; i < n; i++) { run += +s0.values[i] || 0; hi = Math.max(hi, run); lo = Math.min(lo, run); }
+  } else {
+    for (let i = 0; i < n; i++) {
+      let pos = 0, neg = 0;
+      for (const s of series) {
+        const v = val(s, i);
+        if (stacked) { if (v >= 0) pos += v; else neg += v; } else { hi = Math.max(hi, v); lo = Math.min(lo, v); }
+      }
+      if (stacked) { hi = Math.max(hi, pos); lo = Math.min(lo, neg); }
+    }
+  }
+  if (kind === 'scatter') lo = Math.min(lo, ...series.flatMap((s) => s.values.map((v) => +v || 0)));
+  if (percent) { hi = 100; lo = Math.min(0, lo); }
   if (hi === lo) hi = lo + 1;
   const step = niceStep(hi - lo, 5);
-  hi = Math.ceil(hi / step) * step; lo = Math.floor(lo / step) * step;
-  const bar = ch.kind === 'bar';
+  hi = Math.ceil(hi / step - 1e-9) * step; lo = Math.floor(lo / step + 1e-9) * step;
+  const bar = kind === 'bar';
+  const fmtAxis = (v) => (percent ? Math.round(v) + '%' : chartNum(v, ch, true));
   ctx.font = font(fs);
-  const axisW = Math.max(...[lo, hi].map((v) => measure(font(fs), fmtNum(v)))) + 8;
+  if (ch.yTitle) {
+    ctx.save(); ctx.fillStyle = rgba(textC, 0.8); ctx.font = font(fs, true); ctx.textAlign = 'center';
+    if (bar) { ctx.fillText(String(ch.yTitle), (left + right) / 2, bottom - fs * 0.6); bottom -= fs * 1.6; }
+    else { ctx.translate(left + fs * 0.6, (top + bottom) / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(String(ch.yTitle), 0, 0); left += fs * 1.6; }
+    ctx.restore();
+  }
+  if (ch.xTitle) {
+    ctx.save(); ctx.fillStyle = rgba(textC, 0.8); ctx.font = font(fs, true); ctx.textAlign = 'center';
+    if (bar) { ctx.translate(left + fs * 0.6, (top + bottom) / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(String(ch.xTitle), 0, 0); left += fs * 1.6; }
+    else { ctx.fillText(String(ch.xTitle), (left + right) / 2, bottom - fs * 0.6); bottom -= fs * 1.6; }
+    ctx.restore();
+  }
+  ctx.font = font(fs);
+  const axisW = Math.max(...[lo, hi].map((v) => measure(font(fs), fmtAxis(v)))) + 8;
   const catH = fs * 1.6;
-  const px0 = left + (bar ? Math.min((right - left) * 0.3, Math.max(...labels.map((l) => measure(font(fs), String(l))), 10) + 8) : axisW);
+  const px0 = left + (bar ? Math.min((right - left) * 0.3, Math.max(...labels.map((l) => measure(font(fs), String(l))), 10) + 8) : (ch.axes === false ? 4 : axisW));
   const px1 = right, py0 = top + 4, py1 = bottom - (bar ? fs * 1.4 : catH);
   const valToPx = (v) => (bar ? px0 + (v - lo) / (hi - lo) * (px1 - px0) : py1 - (v - lo) / (hi - lo) * (py1 - py0));
-  // grid and value axis
-  ctx.strokeStyle = gridC; ctx.lineWidth = 1; ctx.fillStyle = rgba(textC, 0.75); ctx.font = font(fs);
+  ctx.strokeStyle = gridC; ctx.lineWidth = 1; ctx.fillStyle = rgba(textC, 0.75);
   for (let v = lo; v <= hi + step / 2; v += step) {
-    const p = valToPx(v);
-    if (ch.grid !== false) { ctx.beginPath(); if (bar) { ctx.moveTo(p, py0); ctx.lineTo(p, py1); } else { ctx.moveTo(px0, p); ctx.lineTo(px1, p); } ctx.stroke(); }
-    if (bar) { ctx.textAlign = 'center'; ctx.fillText(fmtNum(v), p, py1 + fs * 0.8); } else { ctx.textAlign = 'right'; ctx.fillText(fmtNum(v), px0 - 5, p); }
+    const q = valToPx(v);
+    if (ch.grid !== false) { ctx.beginPath(); if (bar) { ctx.moveTo(q, py0); ctx.lineTo(q, py1); } else { ctx.moveTo(px0, q); ctx.lineTo(px1, q); } ctx.stroke(); }
+    if (ch.axes !== false) { if (bar) { ctx.textAlign = 'center'; ctx.fillText(fmtAxis(v), q, py1 + fs * 0.8); } else { ctx.textAlign = 'right'; ctx.fillText(fmtAxis(v), px0 - 5, q); } }
   }
   ctx.strokeStyle = rgba(textC, 0.45);
+  const zero = valToPx(Math.max(lo, 0));
   ctx.beginPath();
-  if (bar) { ctx.moveTo(valToPx(Math.max(lo, 0)), py0); ctx.lineTo(valToPx(Math.max(lo, 0)), py1); } else { ctx.moveTo(px0, valToPx(Math.max(lo, 0))); ctx.lineTo(px1, valToPx(Math.max(lo, 0))); }
+  if (bar) { ctx.moveTo(zero, py0); ctx.lineTo(zero, py1); } else { ctx.moveTo(px0, zero); ctx.lineTo(px1, zero); }
   ctx.stroke();
-  // categories
   const slot = (bar ? py1 - py0 : px1 - px0) / n;
   ctx.fillStyle = rgba(textC, 0.85);
   for (let i = 0; i < n; i++) {
     const l = labels[i] != null ? String(labels[i]) : '';
-    if (bar) { ctx.textAlign = 'right'; ctx.fillText(l, px0 - 5, py0 + slot * (i + 0.5)); } else { ctx.textAlign = 'center'; ctx.fillText(l, px0 + slot * (i + 0.5), py1 + catH / 2, slot - 2); }
+    if (bar) { ctx.textAlign = 'right'; ctx.fillText(l, px0 - 5, py0 + slot * (i + 0.5), Math.max(10, px0 - left - 6)); } else { ctx.textAlign = 'center'; ctx.fillText(l, px0 + slot * (i + 0.5), py1 + catH / 2, slot - 2); }
   }
-  if (ch.kind === 'line' || ch.kind === 'area' || ch.kind === 'scatter') {
-    const base = new Array(n).fill(0);
-    series.forEach((s, si) => {
-      const c = colorOf(si, s);
-      const pts = [];
-      for (let i = 0; i < n; i++) {
-        const v = (+s.values[i] || 0) + (stacked ? base[i] : 0);
-        pts.push([px0 + slot * (i + 0.5), valToPx(v)]);
-      }
-      if (ch.kind === 'area') {
-        ctx.beginPath();
-        pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-        for (let i = n - 1; i >= 0; i--) ctx.lineTo(pts[i][0], valToPx(stacked ? base[i] : Math.max(lo, 0)));
-        ctx.closePath(); ctx.fillStyle = rgba(c, 0.55); ctx.fill();
-      }
-      if (ch.kind !== 'scatter') {
-        ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-        ctx.strokeStyle = c; ctx.lineWidth = 2.5; ctx.lineJoin = 'round'; ctx.stroke();
-      }
-      if (ch.kind !== 'area') for (const [x, y] of pts) { ctx.beginPath(); ctx.arc(x, y, ch.kind === 'scatter' ? 4 : 3, 0, Math.PI * 2); ctx.fillStyle = c; ctx.fill(); }
-      if (ch.values) { ctx.fillStyle = textC; ctx.textAlign = 'center'; ctx.font = font(fs * 0.9); pts.forEach(([x, y], i) => ctx.fillText(fmtNum(+s.values[i] || 0), x, y - fs * 0.8)); }
-      if (stacked) for (let i = 0; i < n; i++) base[i] += +s.values[i] || 0;
-    });
+  const rect = (x, y, ww, hh, c, round) => {
+    ctx.fillStyle = c;
+    if (!round || ww < 2 || hh < 2) { ctx.fillRect(x, y, ww, hh); return; }
+    const pth = new Path2D(); roundRectPath(pth, x, y, ww, hh, Math.min(round, ww / 2, hh / 2)); ctx.fill(pth);
+  };
+  const round = ch.rounded ? Math.max(2, Math.min(10, slot * 0.12)) : 0;
+  // waterfall: each step starts where the last ended; ups and downs in two colours, the total in a third
+  if (kind === 'waterfall') {
+    let run = 0;
+    const up = col(ch.upC, th) || (pal ? pal[2] : '#3f8f5a'), down = col(ch.downC, th) || (pal ? pal[0] : '#c9452f');
+    for (let i = 0; i < n; i++) {
+      const v = (+s0.values[i] || 0) * ep;
+      const isTotal = ch.totals && ch.totals.includes(i);
+      const a = isTotal ? 0 : run, b = isTotal ? run : run + v;
+      const p0 = valToPx(a), p1 = valToPx(b);
+      const off = px0 + slot * i + slot * 0.15;
+      rect(off, Math.min(p0, p1), slot * 0.7, Math.max(0.5, Math.abs(p1 - p0)), isTotal ? colorOf(0, s0) : v >= 0 ? up : down, round);
+      if (ch.values !== false && p >= 1) { ctx.fillStyle = textC; ctx.font = font(fs * 0.9); ctx.textAlign = 'center'; ctx.fillText(chartNum(isTotal ? run : v, ch, true), off + slot * 0.35, Math.min(p0, p1) - fs * 0.6); }
+      if (!isTotal) run += v;
+    }
     return;
   }
+  const lineKinds = ['line', 'area', 'scatter', 'step'];
+  const colSeries = kind === 'combo' ? series.slice(0, 1) : lineKinds.includes(kind) ? [] : series;
+  const lineSeries = kind === 'combo' ? series.slice(1) : lineKinds.includes(kind) ? series : [];
   // columns and bars
-  const groups = stacked ? 1 : Math.max(1, series.length);
-  const gap = slot * 0.2, bw = (slot - gap * 2) / groups;
-  const pos = new Array(n).fill(0), neg = new Array(n).fill(0);
-  series.forEach((s, si) => {
-    const c = colorOf(si, s);
-    for (let i = 0; i < n; i++) {
-      const v = +s.values[i] || 0;
-      let a = 0, b = v;
-      if (stacked) { if (v >= 0) { a = pos[i]; b = pos[i] + v; pos[i] = b; } else { a = neg[i]; b = neg[i] + v; neg[i] = b; } }
-      const p0 = valToPx(Math.max(lo, Math.min(hi, a))), p1 = valToPx(Math.max(lo, Math.min(hi, b)));
-      const off = (bar ? py0 : px0) + slot * i + gap + (stacked ? 0 : bw * si);
-      ctx.fillStyle = c;
-      if (bar) ctx.fillRect(Math.min(p0, p1), off, Math.abs(p1 - p0), bw * 0.92);
-      else ctx.fillRect(off, Math.min(p0, p1), bw * 0.92, Math.abs(p1 - p0));
-      if (ch.values) {
-        ctx.fillStyle = textC; ctx.font = font(fs * 0.9);
-        if (bar) { ctx.textAlign = 'left'; ctx.fillText(fmtNum(v), Math.max(p0, p1) + 3, off + bw * 0.46); } else { ctx.textAlign = 'center'; ctx.fillText(fmtNum(v), off + bw * 0.46, Math.min(p0, p1) - fs * 0.6); }
+  if (colSeries.length) {
+    const groups = stacked ? 1 : Math.max(1, colSeries.length);
+    const gap = slot * (ch.gap != null ? ch.gap : 0.2) / 2 * 2, bw = (slot - gap) / groups;
+    const pos = new Array(n).fill(0), neg = new Array(n).fill(0);
+    colSeries.forEach((s, si) => {
+      for (let i = 0; i < n; i++) {
+        const v = val(s, i) * ep;
+        let a = 0, b = v;
+        if (stacked) { if (v >= 0) { a = pos[i]; b = pos[i] + v; pos[i] = b; } else { a = neg[i]; b = neg[i] + v; neg[i] = b; } }
+        const p0 = valToPx(Math.max(lo, Math.min(hi, a))), p1 = valToPx(Math.max(lo, Math.min(hi, b)));
+        const off = (bar ? py0 : px0) + slot * i + gap / 2 + (stacked ? 0 : bw * si);
+        const c = pointColor(s, si, i, false);
+        if (bar) rect(Math.min(p0, p1), off, Math.abs(p1 - p0), bw * 0.92, c, round);
+        else rect(off, Math.min(p0, p1), bw * 0.92, Math.abs(p1 - p0), c, round);
+        if (ch.values && p >= 1) {
+          const raw = +s.values[i] || 0;
+          const txt = percent ? Math.round(val(s, i)) + '%' : chartNum(raw, ch, true);
+          ctx.font = font(fs * 0.9);
+          if (stacked) { ctx.fillStyle = luminance(c) > 0.5 ? '#000' : '#fff'; ctx.textAlign = 'center'; if (bar) ctx.fillText(txt, (p0 + p1) / 2, off + bw * 0.46); else ctx.fillText(txt, off + bw * 0.46, (p0 + p1) / 2); }
+          else { ctx.fillStyle = textC; if (bar) { ctx.textAlign = 'left'; ctx.fillText(txt, Math.max(p0, p1) + 3, off + bw * 0.46); } else { ctx.textAlign = 'center'; ctx.fillText(txt, off + bw * 0.46, Math.min(p0, p1) - fs * 0.6); } }
+        }
       }
-    }
-  });
+    });
+  }
+  // lines, areas, dots: drawn from left to right as the chart builds
+  if (lineSeries.length) {
+    const base = new Array(n).fill(0);
+    ctx.save();
+    if (p < 1) { ctx.beginPath(); ctx.rect(px0 - 6, 0, (px1 - px0 + 12) * ep + 6, h); ctx.clip(); }
+    lineSeries.forEach((s, k) => {
+      const si = kind === 'combo' ? k + 1 : k;
+      const c = colorOf(si, s);
+      const pts = [];
+      for (let i = 0; i < n; i++) pts.push([px0 + slot * (i + 0.5), valToPx(val(s, i) + (stacked ? base[i] : 0))]);
+      const trace = (path) => {
+        if (kind === 'step') { pts.forEach(([x, y], i) => { if (!i) path.moveTo(x - slot / 2, y); else path.lineTo(x - slot / 2, y); path.lineTo(x + slot / 2, y); }); return; }
+        if (ch.smooth && pts.length > 2) {
+          path.moveTo(pts[0][0], pts[0][1]);
+          for (let i = 0; i < pts.length - 1; i++) {
+            const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+            path.bezierCurveTo(p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6, p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6, p2[0], p2[1]);
+          }
+          return;
+        }
+        pts.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
+      };
+      if (kind === 'area') {
+        const a = new Path2D(); trace(a);
+        for (let i = n - 1; i >= 0; i--) a.lineTo(pts[i][0], valToPx(stacked ? base[i] : Math.max(lo, 0)));
+        a.closePath();
+        ctx.fillStyle = rgba(c, 0.5); ctx.fill(a);
+      }
+      if (kind !== 'scatter') { const l = new Path2D(); trace(l); ctx.strokeStyle = c; ctx.lineWidth = ch.lw || 2.5; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke(l); }
+      if (kind === 'scatter' || (ch.markers !== false && kind !== 'area' && kind !== 'step')) for (const [x, y] of pts) { ctx.beginPath(); ctx.arc(x, y, kind === 'scatter' ? 4.5 : 3.2, 0, Math.PI * 2); ctx.fillStyle = c; ctx.fill(); }
+      if (ch.values && p >= 1) { ctx.fillStyle = textC; ctx.textAlign = 'center'; ctx.font = font(fs * 0.9); pts.forEach(([x, y], i) => ctx.fillText(chartNum(+s.values[i] || 0, ch, true), x, y - fs * 0.8)); }
+      if (stacked) for (let i = 0; i < n; i++) base[i] += val(s, i);
+    });
+    ctx.restore();
+  }
 }
 
 // ---- one object ---------------------------------------------------------------------------------
@@ -1158,6 +1434,7 @@ function drawObject(ctx, o, env) {
   if (an && an.sx != null) ctx.scale(an.sx, 1);
   ctx.translate(-w / 2, -h / 2);
   if (an && an.clip) clipFor(ctx, an.clip, 0, 0, w, h);
+  if (an && an.blur > 0.05 && canFilter) ctx.filter = 'blur(' + (an.blur * (env.px || 1)).toFixed(2) + 'px)';
   // the box's content flips; its text doesn't
   const flip = () => {
     if (o.flipH || o.flipV) { ctx.translate(o.flipH ? w : 0, o.flipV ? h : 0); ctx.scale(o.flipH ? -1 : 1, o.flipV ? -1 : 1); }
@@ -1186,7 +1463,7 @@ function drawObject(ctx, o, env) {
     drawTable(ctx, o, th, env);
   } else if (o.type === 'chart') {
     if (o.fill && o.fill.t !== 'none') { ctx.fillStyle = fillStyle(ctx, o.fill, th, w, h, env) || 'transparent'; ctx.fillRect(0, 0, w, h); }
-    drawChart(ctx, o, th);
+    drawChart(ctx, o, th, an && an.chart != null ? an.chart : null);
     if (o.line && !o.line.none) strokeWith(ctx, o.line, th, rectPath(w, h), env);
   } else {
     // a shape (a text box is a shape with no fill and no line)
@@ -1220,7 +1497,7 @@ function drawObject(ctx, o, env) {
       if (place && (!empty || (env.hints && o.ph))) {
         if (o.text && !empty) ctx.save();
         if (o.fit !== 'grow' && !o.tb && !env.noClip) { /* text may spill out of a shape, like PowerPoint */ }
-        drawTextLayout(ctx, place, th, empty ? { hint: hintFor(o) } : null);
+        drawTextLayout(ctx, place, th, empty ? { hint: hintFor(o) } : { fx: o.tfx, reveal: an && an.text, px: env.px || 1 });
         if (o.text && !empty) ctx.restore();
       }
     }
@@ -1372,14 +1649,24 @@ function bezierPoints(p, n) {
 }
 
 // ---- animations ---------------------------------------------------------------------------------
-// an object's look t (0..1) into an effect. kind: in | out | em
+// an object's look t (0..1) into an effect. kind: in | out | em | loop (loop: over and over while the page shows)
 const EFFECTS = {
-  in: [['appear', 'Appear'], ['fade', 'Fade in'], ['fly', 'Fly in'], ['float', 'Float in'], ['zoom', 'Zoom in'], ['grow', 'Grow'], ['wipe', 'Wipe'], ['split', 'Split'], ['circle', 'Circle'], ['wheel', 'Wheel'], ['spin', 'Spin in'], ['bounce', 'Bounce in'], ['swivel', 'Swivel'], ['drop', 'Drop']],
-  em: [['pulse', 'Pulse'], ['spin', 'Spin'], ['teeter', 'Teeter'], ['grow', 'Grow and stay'], ['shrink', 'Shrink and stay'], ['blink', 'Blink'], ['wave', 'Wave'], ['jump', 'Jump'], ['transparent', 'See-through']],
-  out: [['disappear', 'Disappear'], ['fade', 'Fade out'], ['fly', 'Fly out'], ['float', 'Float out'], ['zoom', 'Zoom out'], ['shrink', 'Shrink'], ['wipe', 'Wipe out'], ['split', 'Split out'], ['circle', 'Circle out'], ['spin', 'Spin out'], ['drop', 'Drop out']],
+  in: [['appear', 'Appear'], ['fade', 'Fade in'], ['fly', 'Fly in'], ['float', 'Float in'], ['rise', 'Rise'], ['pan', 'Pan'], ['drift', 'Drift'], ['zoom', 'Zoom in'], ['grow', 'Grow'], ['pop', 'Pop'],
+    ['breathe', 'Breathe'], ['blur', 'Blur in'], ['wipe', 'Wipe'], ['split', 'Split'], ['circle', 'Circle'], ['wheel', 'Wheel'], ['spin', 'Spin in'], ['bounce', 'Bounce in'], ['swivel', 'Swivel'],
+    ['flip', 'Flip'], ['drop', 'Drop'], ['tumble', 'Tumble'], ['stomp', 'Stomp'], ['neon', 'Neon flicker'], ['elastic', 'Elastic'], ['skate', 'Skate'],
+    ['typewriter', 'Typewriter (text)'], ['ascend', 'Ascend lines (text)'], ['baseline', 'Baseline (text)'], ['words', 'Word by word (text)'], ['letters', 'Drop words (text)'], ['build', 'Build (charts)']],
+  em: [['pulse', 'Pulse'], ['spin', 'Spin'], ['teeter', 'Teeter'], ['grow', 'Grow and stay'], ['shrink', 'Shrink and stay'], ['blink', 'Blink'], ['wave', 'Wave'], ['jump', 'Jump'],
+    ['shake', 'Shake'], ['heartbeat', 'Heartbeat'], ['rubber', 'Rubber band'], ['tada', 'Tada'], ['flash', 'Flash'], ['flip', 'Flip'], ['transparent', 'See-through']],
+  out: [['disappear', 'Disappear'], ['fade', 'Fade out'], ['fly', 'Fly out'], ['float', 'Float out'], ['rise', 'Rise out'], ['pan', 'Pan out'], ['drift', 'Drift out'], ['zoom', 'Zoom out'], ['shrink', 'Shrink'],
+    ['pop', 'Pop out'], ['blur', 'Blur out'], ['wipe', 'Wipe out'], ['split', 'Split out'], ['circle', 'Circle out'], ['spin', 'Spin out'], ['flip', 'Flip out'], ['drop', 'Drop out'], ['tumble', 'Tumble out'],
+    ['typewriter', 'Untype (text)'], ['ascend', 'Lines out (text)']],
+  loop: [['pulse', 'Pulse'], ['wiggle', 'Wiggle'], ['float', 'Float'], ['rotate', 'Rotate'], ['heartbeat', 'Heartbeat'], ['shake', 'Shake'], ['flicker', 'Flicker'], ['blink', 'Blink'],
+    ['swing', 'Swing'], ['bounce', 'Bounce'], ['breathe', 'Breathe'], ['glow', 'Fade in and out']],
 };
 const easeOut = (t) => 1 - Math.pow(1 - t, 3);
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const backOut = (t) => 1 + 2.70158 * Math.pow(t - 1, 3) + 1.70158 * Math.pow(t - 1, 2);
+const elasticOut = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * (2 * Math.PI) / 3) + 1);
 function bounceOut(t) {
   const n = 7.5625, d = 2.75;
   if (t < 1 / d) return n * t * t;
@@ -1395,10 +1682,38 @@ function flyOffset(o, dir, W, H) {
   if (dir === 'top') return [0, -(b.y2 + 10)];
   return [0, H - b.y + 10];
 }
+// a direction as a unit step: where an effect comes from
+function dirVec(dir, def) {
+  return { left: [-1, 0], right: [1, 0], top: [0, -1], up: [0, -1], bottom: [0, 1], down: [0, 1] }[dir || def] || [0, 1];
+}
+const isTextObj = (o) => o && o.text && o.type !== 'table' && o.type !== 'image' && !deltaEmpty(o.text);
+// a page-long effect at `sec` seconds into it (period: an.dur seconds)
+function loopState(an, o, sec) {
+  const per = Math.max(0.2, an.dur || 1.2);
+  const ph = ((sec % per) + per) % per / per;
+  const k = an.amt != null ? an.amt : 1;
+  const s = {};
+  switch (an.fx) {
+    case 'pulse': s.sc = 1 + 0.06 * k * Math.sin(ph * Math.PI * 2); break;
+    case 'wiggle': s.rot = 4 * k * Math.sin(ph * Math.PI * 2); break;
+    case 'float': s.dy = -8 * k * Math.sin(ph * Math.PI * 2); break;
+    case 'rotate': s.rot = 360 * ph * (an.dir === 'ccw' ? -1 : 1); break;
+    case 'heartbeat': { const b = ph < 0.15 ? Math.sin(ph / 0.15 * Math.PI) : ph > 0.25 && ph < 0.4 ? Math.sin((ph - 0.25) / 0.15 * Math.PI) * 0.7 : 0; s.sc = 1 + 0.1 * k * b; break; }
+    case 'shake': s.dx = 5 * k * Math.sin(ph * Math.PI * 8) * (ph < 0.5 ? 1 : 0); break;
+    case 'flicker': { const r = Math.sin(Math.floor(sec * 18) * 12.9898) * 43758.5453; s.a = Math.abs(r % 1) < 0.12 * k ? 0.35 : 1; break; }
+    case 'blink': s.a = ph < 0.5 ? 1 : 0.15; break;
+    case 'swing': s.rot = 10 * k * Math.sin(ph * Math.PI * 2); break;
+    case 'bounce': s.dy = -16 * k * Math.abs(Math.sin(ph * Math.PI)); break;
+    case 'breathe': s.sc = 1 + 0.04 * k * (1 - Math.cos(ph * Math.PI * 2)) / 2; s.a = 0.85 + 0.15 * (1 + Math.cos(ph * Math.PI * 2)) / 2; break;
+    case 'glow': s.a = 0.35 + 0.65 * (1 + Math.cos(ph * Math.PI * 2)) / 2; break;
+  }
+  return s;
+}
 // the state of an object part-way through an effect (t: 0..1), and what stays after
 function effectState(an, o, t, W, H) {
   const fx = an.fx, k = an.kind;
   const s = {};
+  if (k === 'loop') return loopState(an, o, t * Math.max(0.2, an.dur || 1.2));
   if (k === 'em') {
     if (fx === 'pulse') s.sc = 1 + 0.12 * Math.sin(t * Math.PI);
     else if (fx === 'spin') s.rot = 360 * easeInOut(t) * (an.dir === 'ccw' ? -1 : 1);
@@ -1408,36 +1723,68 @@ function effectState(an, o, t, W, H) {
     else if (fx === 'blink') s.a = Math.round(t * 6) % 2 ? 0.15 : 1;
     else if (fx === 'wave') s.dy = -12 * Math.sin(t * Math.PI * 2) * (1 - t);
     else if (fx === 'jump') s.dy = -40 * Math.sin(t * Math.PI);
+    else if (fx === 'shake') s.dx = 10 * Math.sin(t * Math.PI * 10) * (1 - t);
+    else if (fx === 'heartbeat') s.sc = 1 + 0.15 * Math.abs(Math.sin(t * Math.PI * 2)) * (1 - t * 0.5);
+    else if (fx === 'rubber') { const q = Math.sin(t * Math.PI * 3) * (1 - t); s.sx = 1 + 0.25 * q; s.sc = 1 - 0.1 * q; }
+    else if (fx === 'tada') { s.sc = 1 + 0.1 * Math.sin(t * Math.PI); s.rot = t > 0.15 && t < 0.85 ? 4 * Math.sin(t * Math.PI * 8) : 0; }
+    else if (fx === 'flash') s.a = 0.5 + 0.5 * Math.cos(t * Math.PI * 4);
+    else if (fx === 'flip') s.sx = Math.cos(t * Math.PI * 2) || 0.001;
     else if (fx === 'transparent') s.a = 1 - 0.6 * easeOut(t);
     return s;
   }
   const p = k === 'in' ? t : 1 - t;     // how much of it is there
   const e = easeOut(p);
+  const [vx, vy] = dirVec(an.dir, fx === 'pan' || fx === 'drift' || fx === 'skate' ? 'left' : 'bottom');
   switch (fx) {
     case 'appear': case 'disappear': if (p < 1) s.hide = k === 'in' ? t < 1 : t > 0; break;
     case 'fade': s.a = e; break;
     case 'fly': { const [dx, dy] = flyOffset(o, an.dir || 'bottom', W, H); const q = k === 'in' ? easeOut(t) : 1 - easeOut(1 - p); s.dx = dx * (1 - q); s.dy = dy * (1 - q); break; }
     case 'float': s.a = e; s.dy = (an.dir === 'down' ? -1 : 1) * 40 * (1 - e); break;
+    case 'rise': s.a = Math.min(1, p * 2); s.dy = vy * 0 + 50 * (1 - e) * (an.dir === 'top' ? -1 : 1); break;
+    case 'pan': s.a = Math.min(1, p * 2); s.dx = vx * 120 * (1 - e); s.dy = vy * 120 * (1 - e) * (vx ? 0 : 1); break;
+    case 'drift': s.a = e; s.dx = vx * 30 * (1 - easeInOut(p)); s.dy = vy * 30 * (1 - easeInOut(p)) * (vx ? 0 : 1); break;
+    case 'skate': { const q = backOut(p); s.a = Math.min(1, p * 3); s.dx = vx * 160 * (1 - q); s.dy = vy * 160 * (1 - q) * (vx ? 0 : 1); break; }
     case 'zoom': s.a = e; s.sc = 0.3 + 0.7 * e; break;
     case 'grow': s.sc = Math.max(0.001, e); break;
     case 'shrink': s.sc = Math.max(0.001, e); break;
+    case 'pop': s.a = Math.min(1, p * 3); s.sc = Math.max(0.001, k === 'in' ? backOut(p) : e); break;
+    case 'elastic': s.a = Math.min(1, p * 4); s.sc = Math.max(0.001, elasticOut(p)); break;
+    case 'breathe': s.a = easeInOut(p); s.sc = 0.85 + 0.15 * easeInOut(p); break;
+    case 'blur': s.a = e; s.blur = (1 - e) * 16; break;
     case 'wipe': s.clip = { kind: 'wipe', p: e, dir: an.dir || 'left' }; break;
     case 'split': s.clip = { kind: 'split', p: e, dir: an.dir === 'h' ? 'h' : 'v' }; break;
     case 'circle': s.clip = { kind: 'circle', p: e }; break;
     case 'wheel': s.clip = { kind: 'wheel', p: e }; break;
     case 'spin': s.a = e; s.sc = Math.max(0.001, e); s.rot = (1 - e) * -360; break;
     case 'bounce': { const q = k === 'in' ? bounceOut(t) : 1 - easeOut(t); s.dy = -(H * 0.6) * (1 - q); if (k === 'out') s.a = q; break; }
-    case 'swivel': s.sx = Math.max(0.001, Math.abs(Math.cos((1 - e) * Math.PI * 2.5))) * (e < 1 ? 1 : 1); s.a = e; break;
+    case 'swivel': s.sx = Math.max(0.001, Math.abs(Math.cos((1 - e) * Math.PI * 2.5))); s.a = e; break;
+    case 'flip': s.sx = Math.max(0.001, Math.sin(e * Math.PI / 2)); s.a = Math.min(1, p * 3); break;
     case 'drop': s.a = e; s.dy = -60 * (1 - e); s.sc = 1 + 0.4 * (1 - e); break;
+    case 'tumble': s.a = e; s.rot = (1 - e) * -120; s.sc = Math.max(0.001, 0.4 + 0.6 * e); s.dx = -80 * (1 - e); s.dy = 40 * (1 - e); break;
+    case 'stomp': {
+      s.a = Math.min(1, p * 5);
+      if (k === 'in') { s.sc = p < 0.55 ? 2.4 - 1.4 * Math.pow(p / 0.55, 2) : 1; if (p >= 0.55 && p < 1) s.dy = 4 * Math.sin((p - 0.55) / 0.45 * Math.PI * 4) * (1 - p) * 3; }
+      else s.sc = 1 + 1.4 * (1 - e);
+      break;
+    }
+    case 'neon': { const r = Math.sin(Math.floor(p * 14) * 12.9898) * 43758.5453; s.a = p >= 0.75 ? 1 : Math.abs(r % 1) < p ? 1 : 0.08; break; }
+    case 'typewriter': if (isTextObj(o)) s.text = { mode: 'type', p }; else s.clip = { kind: 'wipe', p, dir: 'left' }; break;
+    case 'ascend': if (isTextObj(o)) s.text = { mode: 'lines', p }; else { s.a = e; s.dy = 30 * (1 - e); } break;
+    case 'baseline': if (isTextObj(o)) s.text = { mode: 'baseline', p }; else s.clip = { kind: 'wipe', p: e, dir: 'bottom' }; break;
+    case 'words': if (isTextObj(o)) s.text = { mode: 'words', p }; else s.a = e; break;
+    case 'letters': if (isTextObj(o)) s.text = { mode: 'letters', p }; else { s.a = e; s.dy = -30 * (1 - e); } break;
+    case 'build': if (o.type === 'chart') s.chart = p; else { s.a = e; s.sc = Math.max(0.001, e); } break;
     default: s.a = e;
   }
+  // a chart builds itself while it comes in, whatever the effect
+  if (o.type === 'chart' && k === 'in' && an.build !== false && s.chart == null) s.chart = Math.min(1, p * 1.4);
   return s;
 }
 // the steps of a slide: what each click does. anims: [{ id, obj, kind, fx, dir, trig: click|with|after, dur, delay }]
 function animSteps(anims, objIds) {
   const steps = [];
   let cur = null, prevStart = 0, prevEnd = 0;
-  for (const a of (anims || []).filter((x) => objIds.has(x.obj))) {
+  for (const a of (anims || []).filter((x) => objIds.has(x.obj) && x.kind !== 'loop')) {
     const instant = (a.kind === 'in' && a.fx === 'appear') || (a.kind === 'out' && a.fx === 'disappear');
     const dur = instant ? 0.001 : Math.max(0.05, a.dur || 0.5);
     const delay = Math.max(0, a.delay || 0);
@@ -1458,8 +1805,18 @@ function animSteps(anims, objIds) {
   }
   return steps;
 }
-// the look of every animated object after `done` steps, plus step `cur` at time `time` (seconds)
-function animState(steps, objs, done, cur, time, W, H) {
+// merge two looks of one object: moves add up, sizes and see-through multiply
+function stateMerge(a, b) {
+  if (!a || a.hide) return Object.assign({}, b);
+  if (b.hide) return { hide: true };
+  const s = Object.assign({}, a);
+  for (const k of ['dx', 'dy', 'rot', 'blur']) if (b[k] != null) s[k] = (s[k] || 0) + b[k];
+  for (const k of ['a', 'sc', 'sx']) if (b[k] != null) s[k] = (s[k] != null ? s[k] : 1) * b[k];
+  for (const k of ['clip', 'text', 'chart']) if (b[k] != null) s[k] = b[k];
+  return s;
+}
+// the look of every animated object after `done` steps, plus step `cur` at time `time` (seconds); `clock`: seconds the slide has shown (for loops)
+function animState(steps, objs, done, cur, time, W, H, anims, clock) {
   const map = new Map();
   const byId = new Map(objs.map((o) => [o.id, o]));
   // before anything: objects that come in are hidden
@@ -1484,7 +1841,71 @@ function animState(steps, objs, done, cur, time, W, H) {
       apply(it, Math.min(1, (time - it.start) / Math.max(0.001, it.end - it.start)));
     }
   }
+  if (anims && clock != null) for (const a of anims) {
+    if (a.kind !== 'loop' || !byId.has(a.obj)) continue;
+    const cur2 = map.get(a.obj);
+    if (cur2 && cur2.hide) continue;
+    map.set(a.obj, stateMerge(cur2, loopState(a, byId.get(a.obj), clock - (a.delay || 0))));
+  }
   return map;
+}
+// ---- the timeline of a design page: every effect has a start (seconds from the page's start) and a length
+// anims: [{ obj, kind: in|out|em|loop, fx, dir, start, dur, end (loops: when they stop) }]; page: seconds the page lasts
+function timelineState(anims, objs, t, W, H) {
+  const map = new Map();
+  const byId = new Map(objs.map((o) => [o.id, o]));
+  const list = (anims || []).filter((a) => byId.has(a.obj)).slice().sort((a, b) => (a.start || 0) - (b.start || 0));
+  // an object whose first effect brings it in is hidden until then
+  const first = new Map();
+  for (const a of list) if (a.kind !== 'loop' && !first.has(a.obj)) first.set(a.obj, a);
+  for (const [id, a] of first) if (a.kind === 'in' && t < (a.start || 0)) map.set(id, { hide: true });
+  for (const a of list) {
+    const o = byId.get(a.obj);
+    const st0 = a.start || 0;
+    if (t < st0) continue;
+    const cur = map.get(a.obj);
+    if (cur && cur.hide && !(a.kind === 'in')) continue;
+    if (a.kind === 'loop') {
+      if (a.end != null && t > a.end) continue;
+      map.set(a.obj, stateMerge(cur, loopState(a, o, t - st0)));
+      continue;
+    }
+    const instant = (a.kind === 'in' && a.fx === 'appear') || (a.kind === 'out' && a.fx === 'disappear');
+    const dur = instant ? 0.001 : Math.max(0.05, a.dur || 0.6);
+    const p = Math.min(1, (t - st0) / dur);
+    if (a.kind === 'in') { if (p < 1) map.set(a.obj, effectState(a, o, p, W, H)); else map.delete(a.obj); }
+    else if (a.kind === 'out') { if (p >= 1) map.set(a.obj, { hide: true }); else map.set(a.obj, stateMerge(cur, effectState(a, o, p, W, H))); }
+    else {
+      const st = effectState(a, o, p, W, H);
+      const keep = p >= 1 ? (a.fx === 'grow' || a.fx === 'shrink' || a.fx === 'transparent' ? st : {}) : st;
+      map.set(a.obj, stateMerge(cur, keep));
+    }
+  }
+  return map;
+}
+// how long a page's own animations run (seconds), loops not counted
+function timelineLength(anims) {
+  let n = 0;
+  for (const a of anims || []) if (a.kind !== 'loop') n = Math.max(n, (a.start || 0) + Math.max(0.05, a.dur || 0.6));
+  return n;
+}
+// a whole-page animation like a design tool's: every object gets the effect, one after another
+// order: objects top to bottom, left to right. returns new anims (without ids)
+const PAGE_PRESETS = [['none', 'None'], ['fade', 'Fade'], ['rise', 'Rise'], ['pan', 'Pan'], ['pop', 'Pop'], ['breathe', 'Breathe'], ['drift', 'Drift'], ['tumble', 'Tumble'], ['stomp', 'Stomp'],
+  ['blur', 'Blur'], ['neon', 'Neon'], ['typewriter', 'Typewriter'], ['ascend', 'Ascend'], ['baseline', 'Baseline'], ['words', 'Word by word'], ['elastic', 'Elastic'], ['skate', 'Skate'], ['flip', 'Flip'], ['wipe', 'Wipe'], ['zoom', 'Zoom']];
+function pagePreset(fx, objs, opt) {
+  opt = opt || {};
+  const order = objs.filter((o) => !o.hidden && !o.locked).map((o) => ({ o, b: objBounds(o) })).sort((a, b) => (a.b.y - b.b.y) || (a.b.x - b.b.x));
+  const out = [];
+  const stagger = opt.stagger != null ? opt.stagger : 0.15;
+  const dur = opt.dur || (fx === 'typewriter' ? 1.4 : fx === 'breathe' ? 1.2 : 0.7);
+  order.forEach(({ o }, i) => {
+    let f = fx;
+    if (['typewriter', 'ascend', 'baseline', 'words'].includes(fx) && !isTextObj(o)) f = 'fade';
+    out.push({ obj: o.id, kind: 'in', fx: f, dir: opt.dir || null, start: (opt.at || 0) + i * stagger, dur, preset: true });
+    if (opt.out) out.push({ obj: o.id, kind: 'out', fx: f === 'typewriter' ? 'fade' : f, dir: opt.dir || null, start: Math.max(0, opt.out - dur * 0.8), dur: dur * 0.8, preset: true });
+  });
+  return out;
 }
 
 // ---- transitions between slides -----------------------------------------------------------------

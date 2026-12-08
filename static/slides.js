@@ -249,7 +249,16 @@ function onControl(m) {
     fatal(m.error);
   } else if (m.t === 'full') toast('This presentation is full: the change wasn’t kept', 5000);
 }
+// a design opened on the slides page (or the other way round) moves to its own page
+const PAGE_KIND = document.body && document.body.dataset.kind === 'design' ? 'design' : 'slides';
+function kindCheck() {
+  const k = meta.get('kind') === 'design' ? 'design' : 'slides';
+  if (k === PAGE_KIND || PRES.token) return false;
+  location.replace((k === 'design' ? '/design' : '/slides') + location.hash);
+  return true;
+}
 function onSynced() {
+  if (kindCheck()) return;
   net.synced = true;
   net.everSynced = true;
   setNetState('online');
@@ -356,7 +365,7 @@ function slideView(id) {
   objs.sort((a, b) => (a.z || 0) - (b.z || 0) || (a.id < b.id ? -1 : 1));
   const anims = s.get('anims');
   v = { id, bg: s.get('bg') || null, layout: s.get('layout') || '', hidden: !!s.get('hidden'), tr: s.get('tr') || null, adv: s.get('adv') || 0,
-    anims: anims instanceof Y.Array ? anims.toArray() : [], objs, pos: s.get('pos') || 0, noDecor: !!s.get('noDecor'), name: s.get('name') || '' };
+    anims: anims instanceof Y.Array ? anims.toArray() : [], objs, pos: s.get('pos') || 0, noDecor: !!s.get('noDecor'), name: s.get('name') || '', dur: s.get('dur') || 0 };
   viewCache.set(id, v);
   return v;
 }
@@ -436,7 +445,7 @@ function slidePlain(id, fresh) {
   if (fresh) { const groups = new Map(); for (const o of objs) if (o.g) { if (!groups.has(o.g)) groups.set(o.g, uid()); o.g = groups.get(o.g); } }
   const anims = v.anims.map((a) => Object.assign({}, a, fresh ? { id: uid(), obj: ids.get(a.obj) || a.obj } : {}));
   const notes = notesText(id);
-  return { id: fresh ? uid() : id, bg: v.bg, layout: v.layout, hidden: v.hidden || undefined, tr: v.tr, adv: v.adv || undefined, noDecor: v.noDecor || undefined, objs, anims, notes: notes ? notes.toDelta() : [] };
+  return { id: fresh ? uid() : id, bg: v.bg, layout: v.layout, hidden: v.hidden || undefined, tr: v.tr, adv: v.adv || undefined, noDecor: v.noDecor || undefined, dur: v.dur || undefined, name: v.name || undefined, objs, anims, notes: notes ? notes.toDelta() : [] };
 }
 function posAfter(index) {
   const ids = order();
@@ -754,7 +763,7 @@ function renderMain() {
   const k = zoom * dpr;
   ctx.setTransform(k, 0, 0, k, 0, 0);
   const ids = order();
-  drawSlide(ctx, v, renderEnv({ hints: true, editing: editing && editing.kind === 'obj' ? editing.id : null, editCell: editing && editing.kind === 'cell' ? [editing.id, editing.cell[0], editing.cell[1]] : null, index: ids.indexOf(curId), px: k }));
+  drawSlide(ctx, v, renderEnv({ anim: typeof stageAnim === 'function' ? stageAnim(v) : null, hints: true, editing: editing && editing.kind === 'obj' ? editing.id : null, editCell: editing && editing.kind === 'cell' ? [editing.id, editing.cell[0], editing.cell[1]] : null, index: ids.indexOf(curId), px: k }));
   if (prefs.grid) {
     const [W, H] = slideSize();
     ctx.strokeStyle = 'rgba(39,71,184,.14)';

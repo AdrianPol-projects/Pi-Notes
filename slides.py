@@ -426,6 +426,14 @@ class Room:
             return
         title, slides = self.info()
         meta.update(title=title or meta.get("title", ""), slides=slides, updated=int(time.time() * 1000))
+        try:    # a design that was resized: the library shows its new shape
+            size = self.doc.get("meta", type=Map).get("size")
+            if size is not None and not isinstance(size, (str, bytes)):
+                size = [int(v) for v in list(size)[:2]]
+                if len(size) == 2 and all(50 <= v <= 8000 for v in size):
+                    meta["size"] = size
+        except Exception:
+            pass
         write_meta(self.dir, meta)
 
     # -- people
@@ -639,6 +647,7 @@ def summary(d, deleted=False):
         "id": meta["id"], "title": meta.get("title", ""), "created": meta.get("created", 0),
         "updated": meta.get("updated", 0), "slides": meta.get("slides", 0), "deleted": deleted,
         "thumb": (d / "thumb.jpg").exists(), "edit": bool(meta.get("edit")), "view": bool(meta.get("view")),
+        "kind": meta.get("kind", "slides"), "size": meta.get("size"),
     }
 
 
@@ -668,7 +677,13 @@ async def api_create(request):
     except ValueError:
         body = {}
     body = body if isinstance(body, dict) else {}
-    title = str(body.get("title") or "Untitled presentation")[:200]
+    kind = "design" if body.get("kind") == "design" else "slides"
+    title = str(body.get("title") or ("Untitled design" if kind == "design" else "Untitled presentation"))[:200]
+    size = body.get("size")
+    if not (isinstance(size, list) and len(size) == 2 and all(isinstance(v, (int, float)) and 50 <= v <= 8000 for v in size)):
+        size = None
+    else:
+        size = [round(float(size[0]), 2), round(float(size[1]), 2)]
     pid = new_id()
     d = pres_dir(pid)
     now = int(time.time() * 1000)
@@ -687,11 +702,19 @@ async def api_create(request):
                 shutil.copy2(pres_dir(src) / name, d / name)
         if (pres_dir(src) / "assets").exists():
             shutil.copytree(pres_dir(src) / "assets", d / "assets")
-    write_meta(d, {"id": pid, "title": title, "created": now, "updated": now, "slides": 0, "edit": None, "view": None})
+        src_meta = read_meta(pres_dir(src)) or {}
+        kind = src_meta.get("kind", "slides")
+        size = size or src_meta.get("size")
+    write_meta(d, {"id": pid, "title": title, "created": now, "updated": now, "slides": 0, "edit": None, "view": None, "kind": kind, "size": size})
     room = room_for(pid)
 
     def set_title(doc):
-        doc.get("meta", type=Map)["title"] = title
+        m = doc.get("meta", type=Map)
+        m["title"] = title
+        if kind == "design":
+            m["kind"] = "design"
+        if size and not src:
+            m["size"] = size
     room.server_change(set_title)
     room.flush()
     room.compact()
@@ -955,16 +978,30 @@ def page_headers(request, resp):
     return resp
 
 
+def page_for(pid):
+    """design.html for a design, slides.html for a presentation."""
+    meta = read_meta(pres_dir(pid)) if pid else None
+    return "design.html" if meta and meta.get("kind") == "design" else "slides.html"
+
+
 async def shared_page(request):
-    if not TOKEN_RE.match(request.match_info["token"]):
+    token = request.match_info["token"]
+    if not TOKEN_RE.match(token):
         raise web.HTTPNotFound(text="No such link")
-    resp = web.FileResponse(ctx["static_dir"] / "slides.html")
+    hit = TOKENS.get(token)
+    resp = web.FileResponse(ctx["static_dir"] / page_for(hit[0] if hit else None))
     resp.content_type = "text/html"
     return page_headers(request, resp)
 
 
 async def own_page(request):
     resp = web.FileResponse(ctx["static_dir"] / "slides.html")
+    resp.content_type = "text/html"
+    return page_headers(request, resp)
+
+
+async def design_page(request):
+    resp = web.FileResponse(ctx["static_dir"] / "design.html")
     resp.content_type = "text/html"
     return page_headers(request, resp)
 
@@ -994,6 +1031,8 @@ def setup(app, *, data_dir_path, key, failures, client_ip, static_dir):
     r.add_get("/s/{token}", shared_page)
     r.add_get("/slides.html", own_page)
     r.add_get("/slides", own_page)
+    r.add_get("/design.html", design_page)
+    r.add_get("/design", design_page)
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)
     app.on_cleanup.append(on_cleanup)

@@ -107,7 +107,7 @@ function paintSlide(ctx, i, done, cur, time) {
   if (!v) return;
   const [W, H] = slideSize();
   const steps = animSteps(v.anims, new Set(v.objs.map((o) => o.id)));
-  const st = animState(steps, v.objs, done, cur, time || 0, W, H);
+  const st = animState(steps, v.objs, done, cur, time || 0, W, H, v.anims, show.clock0 != null && i === show.idx ? (performance.now() - show.clock0) / 1000 : 0);
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -188,6 +188,9 @@ function enterSlide(i, opts) {
   broadcast();
 }
 function afterEnter() {
+  // effects that go on and on while the slide shows
+  show.clock0 = performance.now();
+  loopRun();
   // a first step that starts by itself
   if (show.step === 0 && show.steps[0] && show.steps[0].auto) { playStep(); return; }
   scheduleAdvance();
@@ -198,6 +201,18 @@ function scheduleAdvance() {
   if (!v || !v.adv || show.follow != null) return;
   if (show.step < show.steps.length) { show.advT = setTimeout(() => showNext(), v.adv * 1000); return; }
   show.advT = setTimeout(() => showNext(), v.adv * 1000);
+}
+function loopRun() {
+  cancelAnimationFrame(show.loopRaf);
+  const v = slideView(show.ids[show.idx]);
+  if (!v || !(v.anims || []).some((a) => a.kind === 'loop')) return;
+  const id = show.ids[show.idx];
+  const tick = () => {
+    if (!show || show.ids[show.idx] !== id) return;
+    if (!show.trans && !show.anim) paintSlide(show.screen.getContext('2d'), show.idx, show.step, null, 0);
+    show.loopRaf = requestAnimationFrame(tick);
+  };
+  show.loopRaf = requestAnimationFrame(tick);
 }
 function playStep() {
   const s = show.steps[show.step];
