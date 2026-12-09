@@ -12,7 +12,7 @@ works offline.
 - Shapes: lines, arrows, rectangles, ellipses, curves, grids and axes, triangles, diamonds, polygons, stars,
   hearts, crosses and spirals. Choose a shape with the lasso and drag its points (corners, line ends, an
   ellipse's axes) to change it. Points snap to other points and to angles in steps of 15°.
-- Text boxes with per-word formatting, tables, and images.
+- Text boxes with per-word formatting, tables, and images. Pictures can be cropped (and uncropped).
 - Palm protection for writing with a stylus: the hand resting on the screen doesn't draw, scroll or zoom.
   Set the writing hand and wrist position, or measure your own hand in *Settings → Palm protection*.
 - A suggestion bar while typing: word completions and corrections, the answer after "=" (`17/8=` offers
@@ -21,6 +21,9 @@ works offline.
 - An optional scientific keyboard (maths, sets and logic, Greek, chemistry) in place of the system keyboard.
 - The lasso moves writing, text and pictures between pages. Tap a line to choose just that one.
   *Style* changes the colour, thickness, opacity, fill and look of everything chosen at once.
+  What is chosen moves and resizes with the Pencil or a finger.
+- *Pages* shows every page small: choose some, drag them to a new place, duplicate, delete, or export just
+  those as a PDF or pictures.
 - Import Word (.docx), Excel (.xlsx), CSV, text, Markdown, PDF and images; export PDF, Word, Excel and pictures.
 - Folders, favourites, search, earlier versions and a trash.
 - Saved on the device first and synced with your server whenever there is a connection.

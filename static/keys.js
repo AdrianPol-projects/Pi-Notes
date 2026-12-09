@@ -12,7 +12,7 @@ prefs.typing = Object.assign({
   angles: 'deg',
 }, prefs.typing);
 const TY = prefs.typing;
-const KB_VER = '20261209b';
+const KB_VER = '20261209c';
 
 // ---- numbers: 1,234.5 (English) or 1 234,5 (Czech) ------------------------------------------------
 

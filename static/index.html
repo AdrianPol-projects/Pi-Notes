@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=20261209b">
+<link rel="stylesheet" href="style.css?v=20261209c">
 </head>
 <body>
 
@@ -87,6 +87,7 @@
       <button data-tool="laser" class="tool" title="Laser pointer"><span class="ic">✸</span><span class="name">Laser</span></button>
       <button data-tool="hand" class="tool" title="Hand: scroll and zoom only"><span class="ic">✋︎</span><span class="name">Hand</span></button>
       <button id="insertBtn" class="tool" title="Insert"><span class="ic">⊕</span><span class="name">Insert</span></button>
+      <button id="pagesBtn" class="tool" title="All pages: choose, move, delete, export"><span class="ic">▦</span><span class="name">Pages</span></button>
     </div>
     <span class="grow"></span>
     <div class="zoomBox">
@@ -102,6 +103,7 @@
     <button id="selCopy2">Copy</button>
     <button id="selCut">Cut</button>
     <button id="selColor">Style</button>
+    <button id="selCrop" hidden>Crop</button>
     <button id="selCopy">Duplicate</button>
     <button id="selFront">To front</button>
     <button id="selDelete" class="danger">Delete</button>
@@ -116,8 +118,8 @@
 
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="office.js?v=20261209b"></script>
-<script src="app.js?v=20261209b"></script>
-<script src="keys.js?v=20261209b"></script>
+<script src="office.js?v=20261209c"></script>
+<script src="app.js?v=20261209c"></script>
+<script src="keys.js?v=20261209c"></script>
 </body>
 </html>
