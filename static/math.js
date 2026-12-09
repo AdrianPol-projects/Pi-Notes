@@ -31,7 +31,7 @@
   const loaded = {};
   function need(name) {
     const src = { nerdamer: 'lib/math/nerdamer.min.js', mathsteps: 'lib/math/mathsteps.min.js', tesseract: 'lib/math/ocr/tesseract.min.js' }[name];
-    if (!loaded[name]) loaded[name] = new Promise((res, rej) => { const s = el('script', { src: src + '?v=20261209e' }); s.onload = res; s.onerror = () => { loaded[name] = null; rej(new Error('Couldn’t load ' + name + ' (offline?)')); }; document.head.append(s); });
+    if (!loaded[name]) loaded[name] = new Promise((res, rej) => { const s = el('script', { src: src + '?v=20261209f' }); s.onload = res; s.onerror = () => { loaded[name] = null; rej(new Error('Couldn’t load ' + name + ' (offline?)')); }; document.head.append(s); });
     return loaded[name];
   }
 

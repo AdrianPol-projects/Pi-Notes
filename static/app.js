@@ -58,7 +58,7 @@ const SHAPES = { line: '╱ Line', arrow: '→ Arrow', rect: '▭ Box', ellipse:
 
 // ---- Rnote's stroke engine (rnote-compose, GPL-3.0-or-later, by The Rnote Authors), built for the
 // browser as WebAssembly (ink/, see ../ink): the pens build and draw strokes the way Rnote does.
-const INK_VERSION = '20261209e';
+const INK_VERSION = '20261209f';
 let ink = null;
 const inkReady = import('./ink/pinotes_ink.js?v=' + INK_VERSION).then(async (m) => {
   await m.default({ module_or_path: 'ink/pinotes_ink_bg.wasm?v=' + INK_VERSION });
@@ -3154,12 +3154,15 @@ const pageDpr = () => Math.min(window.devicePixelRatio || 1, 3);
 
 function buildPages() {
   const pagesEl = $('pages');
+  // the same notebook drawn again (an update from the Pi, a page added): it stays where it was
+  const same = pageViews.length && pageViews[0].div.isConnected, left = pagesEl.scrollLeft, top = pagesEl.scrollTop;
   for (const pv of pageViews) releaseView(pv);
   pagesEl.innerHTML = '';
   pageViews = current.pages.map((page, i) => makePageView(page, i));
   pagesEl.append(...pageViews.map((pv) => pv.div));
   pagesEl.append(button('+ Add page', () => addPage(current.pages.length), 'addPage'));
   layoutPages();
+  if (same) { pagesEl.scrollLeft = left; pagesEl.scrollTop = top; scheduleWindows(); }
 }
 
 function makePageView(page, i) {
@@ -3190,8 +3193,10 @@ function releaseView(pv) {
 }
 
 // sizes the pages; their drawing follows (right away, or once a zoom settles: until then it is stretched)
+const laidOut = { w: 0, h: 0 };   // the size of the pages' box when they were last sized
 function layoutPages(settleLater) {
-  const avail = Math.min($('pages').clientWidth - 24, 1100);
+  laidOut.w = $('pages').clientWidth; laidOut.h = $('pages').clientHeight;
+  const avail = Math.min(laidOut.w - 24, 1100);
   const cssW = Math.max(280, Math.round(avail * prefs.zoom));
   const dpr = pageDpr();
   for (const pv of pageViews) {
@@ -3256,7 +3261,71 @@ function fillBack() {
 }
 function settleZoom() { clearTimeout(zoomTimer); zoomTimer = 0; updateWindows(); }
 let settleFrame = 0;
-window.addEventListener('resize', () => { if (current) { commitText(); layoutPages(); } });
+// a new size (turning the iPad, split view): the same spot stays in the middle of the screen. While the app is
+// away, iOS resizes and turns it for its app-switcher picture: that is left alone, and coming back puts
+// everything where it was.
+const away = { view: null, until: 0, pending: false, hidden: false, at: 0 };
+function pagesView() {
+  const p = $('pages');
+  return { w: p.clientWidth, h: p.clientHeight, left: p.scrollLeft, top: p.scrollTop, zoom: prefs.zoom };
+}
+function putView(v) {
+  const p = $('pages');
+  if (Math.abs(prefs.zoom - v.zoom) > 0.0005) {
+    prefs.zoom = v.zoom; savePrefs();
+    const zz = Math.round(v.zoom * 100);
+    $('zoomLabel').textContent = zz + '%'; $('zoomSlider').value = zz;
+  }
+  layoutPages();
+  p.scrollLeft = v.left; p.scrollTop = v.top;
+  scheduleWindows();
+}
+function resized() {
+  if (!current) return;
+  // hidden, or just going (iOS may turn it for its picture a moment before it says so)
+  if (document.visibilityState === 'hidden' || (away.until === Infinity && performance.now() - away.at < 1000)) { away.pending = true; return; }
+  const p = $('pages'), v = away.view;
+  // back at the size it was left at: exactly where it was
+  if (v && performance.now() < away.until && p.clientWidth === v.w && p.clientHeight === v.h) { putView(v); return; }
+  commitText();
+  const w0 = pageViews.length ? pageViews[0].div.offsetWidth : 0;
+  // the middle of the screen as it was (the box already has its new size here)
+  const cx = p.scrollLeft + (laidOut.w || p.clientWidth) / 2, cy = p.scrollTop + (laidOut.h || p.clientHeight) / 2;
+  layoutPages();
+  const k = w0 ? pageViews[0].div.offsetWidth / w0 : 1;
+  p.scrollLeft = cx * k - p.clientWidth / 2;
+  p.scrollTop = cy * k - p.clientHeight / 2;
+  // out of focus but on the screen (Split View): this is where it is now
+  if (away.until === Infinity) away.view = pagesView();
+}
+window.addEventListener('resize', resized);
+// leaving (the app loses focus first, then is hidden) and coming back
+function leaving() {
+  // a finger that went to the home screen never lifted here: it mustn't turn the next touch into a pinch
+  pinch.pts.clear(); pinch.down.clear(); palmPointers.clear(); pinch.on = false; pinch.manualPan = false;
+  if (!current || away.until === Infinity) return;
+  away.view = pagesView(); away.until = Infinity; away.pending = false; away.hidden = false; away.at = performance.now();
+  // still on the screen after all (Split View): a size held back meanwhile is used now
+  setTimeout(() => { if (away.until === Infinity && !away.hidden && away.pending && document.visibilityState === 'visible') { away.pending = false; resized(); } }, 1100);
+}
+function back() {
+  pinch.pts.clear(); pinch.down.clear(); palmPointers.clear(); pinch.on = false; pinch.manualPan = false;
+  if (away.until !== Infinity) return;
+  // only out of focus (another window on a computer): the pages may have been scrolled meanwhile
+  if (!away.hidden) { away.until = 0; away.view = null; if (away.pending && current) { away.pending = false; resized(); } return; }
+  const v = away.view;
+  away.until = performance.now() + 2500;
+  if (!v || !current) return;
+  const p = $('pages');
+  if (p.clientWidth === v.w && p.clientHeight === v.h) putView(v);
+  else if (away.pending) resized();
+  away.pending = false;
+  // iOS can still be putting the size back for a moment
+  requestAnimationFrame(() => { if (current && p.clientWidth === v.w && p.clientHeight === v.h && (p.scrollLeft !== v.left || p.scrollTop !== v.top)) putView(v); });
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { leaving(); away.hidden = true; } else back(); });
+window.addEventListener('blur', leaving);
+window.addEventListener('focus', () => { if (document.visibilityState === 'visible') back(); });
 $('pages').addEventListener('scroll', () => scheduleWindows(), { passive: true });
 function scheduleWindows() { if (!winFrame) winFrame = requestAnimationFrame(() => { winFrame = 0; updateWindows(); }); }
 
