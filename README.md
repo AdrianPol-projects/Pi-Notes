@@ -9,6 +9,9 @@ works offline.
 **Notebooks**
 - Handwriting with pen, highlighter and eraser (Rnote's stroke engine, compiled to WebAssembly).
 - Hold a stroke to straighten it into a line, arrow, rectangle, ellipse and more.
+- Shapes: lines, arrows, rectangles, ellipses, curves, grids and axes, triangles, diamonds, polygons, stars,
+  hearts, crosses and spirals. Choose a shape with the lasso and drag its points (corners, line ends, an
+  ellipse's axes) to change it. Points snap to other points and to angles in steps of 15°.
 - Text boxes with per-word formatting, tables, and images.
 - Palm protection for writing with a stylus: the hand resting on the screen doesn't draw, scroll or zoom.
   Set the writing hand and wrist position, or measure your own hand in *Settings → Palm protection*.
@@ -16,10 +19,13 @@ works offline.
   `2.125`), and molar masses (`M(H2O)=` offers `18.02 g/mol`). Numbers are written the English way
   (`1,234.5`) or the Czech way (`1 234,5`).
 - An optional scientific keyboard (maths, sets and logic, Greek, chemistry) in place of the system keyboard.
-- The lasso moves writing, text and pictures between pages.
+- The lasso moves writing, text and pictures between pages. Tap a line to choose just that one.
+  *Style* changes the colour, thickness, opacity, fill and look of everything chosen at once.
 - Import Word (.docx), Excel (.xlsx), CSV, text, Markdown, PDF and images; export PDF, Word, Excel and pictures.
 - Folders, favourites, search, earlier versions and a trash.
 - Saved on the device first and synced with your server whenever there is a connection.
+  In *Settings → Offline notebooks* you choose which notebooks are kept whole on the device, with all their
+  pictures and PDF pages, and which stay in the cloud only (to save space).
 
 **Presentations**
 - A slide editor with themes, shapes, images, tables and rich text.
@@ -122,7 +128,9 @@ Bundled third-party code keeps its own licence:
 - quill-cursors: MIT
 - [gifenc](https://github.com/mattdesl/gifenc) and [mp4-muxer](https://github.com/Vanilagy/mp4-muxer)
   (`static/lib/video-lib.min.js`): MIT
-- [Fraunces](https://github.com/undercasetype/Fraunces) font: SIL Open Font License 1.1 (`static/fonts/OFL.txt`)
+- [Fraunces](https://github.com/undercasetype/Fraunces) font: SIL Open Font License 1.1 (`static/fonts/OFL.txt`).
+  `static/fonts/fraunces-page-*.woff2` ("Fraunces Page") are a modified version of it, fixed at one optical
+  size so text keeps the same shape at every zoom. They are under the same licence.
 - Word lists in `static/words/` (the 20,000 most used English and Czech words, for suggestions): taken from
   [wordfreq](https://github.com/rspeer/wordfreq) by Robyn Speer, whose data is licensed
   [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The lists are shared under the same licence.

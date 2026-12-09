@@ -41,7 +41,7 @@ const PAPERS = { ivory: '#fdf9ec', white: '#ffffff', yellow: '#fff8c3', kraft: '
 const isDarkPaper = (p) => p === 'charcoal' || p === 'chalkboard' || p === 'dark';
 const WIDTHS = { pen: [2, 4, 7], marker: [1.5, 3, 5], pencil: [1.5, 3, 5], hl: [14, 22, 34], eraser: [8, 20, 44], shape: [2, 4, 8] };
 const FONTS = {
-  fraunces: { name: 'Fraunces', css: 'Fraunces, Georgia, "Times New Roman", serif' },
+  fraunces: { name: 'Fraunces', css: '"Fraunces Page", Fraunces, Georgia, "Times New Roman", serif' },     // one optical size: the same at every zoom
   sans: { name: 'Sans', css: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif' },
   rounded: { name: 'Rounded', css: 'ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", "Nunito", -apple-system, sans-serif' },
   serif: { name: 'Serif', css: 'Georgia, "Times New Roman", Times, serif' },
@@ -58,7 +58,7 @@ const SHAPES = { line: '╱ Line', arrow: '→ Arrow', rect: '▭ Box', ellipse:
 
 // ---- Rnote's stroke engine (rnote-compose, GPL-3.0-or-later, by The Rnote Authors), built for the
 // browser as WebAssembly (ink/, see ../ink): the pens build and draw strokes the way Rnote does.
-const INK_VERSION = '20261208f';
+const INK_VERSION = '20261209a';
 let ink = null;
 const inkReady = import('./ink/pinotes_ink.js?v=' + INK_VERSION).then(async (m) => {
   await m.default({ module_or_path: 'ink/pinotes_ink_bg.wasm?v=' + INK_VERSION });
@@ -72,9 +72,14 @@ const RN_SHAPES = {
   line: 'Line', arrow: 'Arrow', rectangle: 'Rectangle', ellipse: 'Ellipse', foci_ellipse: 'Ellipse (foci)', grid: 'Grid',
   coord_system_2d: '2D axes', quadrant_coord_system_2d: 'Quadrant axes', coord_system_3d: '3D axes',
   quadbez: 'Quadratic curve', cubbez: 'Cubic curve', polyline: 'Polyline', polygon: 'Polygon',
+  triangle: 'Triangle', right_triangle: 'Right triangle', diamond: 'Diamond', parallelogram: 'Parallelogram', pentagon: 'Pentagon',
+  hexagon: 'Hexagon', star: 'Star', heart: 'Heart', cross: 'Cross', spiral: 'Spiral',
 };
 const RN_SHAPE_ICONS = { line: '╱', arrow: '↗', rectangle: '▭', ellipse: '◯', foci_ellipse: '⬭', grid: '▦', coord_system_2d: '┼', quadrant_coord_system_2d: '└',
-  coord_system_3d: '⊹', quadbez: '⌒', cubbez: '∿', polyline: '⟋', polygon: '⬠' };
+  coord_system_3d: '⊹', quadbez: '⌒', cubbez: '∿', polyline: '⟋', polygon: '⬠',
+  triangle: '△', right_triangle: '◺', diamond: '◇', parallelogram: '▱', pentagon: '⬟', hexagon: '⬡', star: '☆', heart: '♡', cross: '✚', spiral: '@' };
+// shapes made here (dragged from corner to corner), kept as Rnote polygons or polylines
+const JS_SHAPES = new Set(['triangle', 'right_triangle', 'diamond', 'parallelogram', 'pentagon', 'hexagon', 'star', 'heart', 'cross', 'spiral']);
 const MULTI_TAP = new Set(['grid', 'quadbez', 'cubbez', 'polyline', 'polygon', 'foci_ellipse']);
 const CURVES = { const: 'Constant', linear: 'Linear', sqrt: 'Square root', cbrt: 'Cube root', pow2: 'Squared', pow3: 'Cubed' };
 
@@ -181,7 +186,16 @@ const rnPoints = new WeakMap();     // stroke -> points along it (hitting it)
 function strokePoints(s) {
   if (s.t !== 'rn') return null;
   let p = rnPoints.get(s);
-  if (!p && ink) { try { p = Array.from(ink.points(JSON.stringify(s.j))); } catch (e) { p = []; } rnPoints.set(s, p); }
+  if (!p && ink) {
+    try { p = Array.from(ink.points(JSON.stringify(s.j))); } catch (e) { p = []; }
+    // a closed shape: its last side (back to the start) too
+    const k = s.j.shape && Object.keys(s.j.shape)[0];
+    if ((k === 'rect' || k === 'polygon' || k === 'ellipse') && p.length >= 4) {
+      const x0 = p[p.length - 2], y0 = p[p.length - 1], n = Math.floor(Math.hypot(p[0] - x0, p[1] - y0) / 4);
+      for (let i = 1; i < n; i++) p.push(x0 + (p[0] - x0) * i / n, y0 + (p[1] - y0) * i / n);
+    }
+    rnPoints.set(s, p);
+  }
   return p || [];
 }
 
@@ -350,6 +364,138 @@ function pageAssets(page) {
 }
 const ensureAssets = (page) => Promise.all(pageAssets(page).map(loadAsset));
 
+// ---- offline or cloud only ----------------------------------------------------------------------------
+// Offline (the default): the whole notebook is on this device, with every picture and PDF page, so it
+// opens without a connection. Cloud only: just its name, cover and words for search stay here (a
+// "stub"); it comes from the Pi when opened, and its pictures don't take space here.
+prefs.cloudOnly = prefs.cloudOnly || {};
+const isCloudOnly = (id) => !!prefs.cloudOnly[id];
+function stubRec(rec) {
+  const nb = rec.nb;
+  const text = nb.pages.flatMap((p) => (p.texts || []).map((t) => String(t.v))
+    .concat((p.images || []).filter((im) => im.tb).flatMap((im) => im.tb.rows.flat().map(String)))).join('\n').slice(0, 50000);
+  return Object.assign({}, rec, { nb: Object.assign({}, nb, { pages: nb.pages.slice(0, 1) }), stub: { pages: nb.pages.length, text } });
+}
+const pageCount = (rec) => (rec.stub ? rec.stub.pages : rec.nb.pages.length);
+// the whole notebook of a stub, from the Pi (null: not reachable). Its details changed here stay.
+async function fullRec(rec, quiet) {
+  if (!rec || !rec.stub) return rec;
+  let nb;
+  try {
+    if (!getKey() || !navigator.onLine) throw new Error('offline');
+    nb = await api('GET', 'api/notebooks/' + rec.id);
+  } catch (e) {
+    if (!quiet) toast('“' + (rec.nb.title || 'Notebook') + '” is kept on the Pi only (cloud only). Connect to the Pi to open it, or keep it offline in Settings › Offline notebooks.', 6000);
+    return null;
+  }
+  nb.pages.forEach(fixPage);
+  for (const k of Object.keys(rec.nb)) if (k !== 'pages' && k !== 'rev') nb[k] = rec.nb[k];
+  const full = { id: rec.id, nb, rev: nb.rev, dirty: !!rec.dirty, deleted: false, updated: rec.updated };
+  await dbPut(full);
+  return full;
+}
+// fetches what offline notebooks need; makes cloud-only ones stubs and frees their pictures
+const offlineJob = { running: false, again: false, total: 0, done: 0, failed: 0, onChange: null };
+async function fetchAsset(h) {
+  const res = await fetch('api/assets/' + h, { headers: { Authorization: 'Bearer ' + getKey() } });
+  if (!res.ok) throw new Error(res.status);
+  const buf = await res.arrayBuffer();
+  await assetPut({ h, blob: new Blob([buf], { type: blobType(buf) }), up: true });
+}
+async function keepOffline() {
+  if (offlineJob.running) { offlineJob.again = true; return; }
+  if (!getKey() || !canNotes()) return;
+  offlineJob.running = true;
+  const tell = () => { if (offlineJob.onChange) offlineJob.onChange(); };
+  try {
+    const recs = (await dbAll()).filter((r) => !r.deleted);
+    // cloud only: a stub (once uploaded, and not open)
+    for (const r of recs) {
+      if (isCloudOnly(r.id) && !r.stub && !r.dirty && r.rev && !(current && current.id === r.id)) await dbPut(stubRec(r));
+    }
+    // offline: everything there (a stub comes back whole first)
+    const keep = new Set();
+    const want = [];
+    for (let r of recs) {
+      if (!isCloudOnly(r.id) && r.stub && navigator.onLine) r = (await fullRec(r, true)) || r;
+      for (const p of r.nb.pages) for (const h of pageAssets(p)) keep.add(h);
+      if (r.stub) continue;
+      for (const p of r.nb.pages) for (const h of pageAssets(p)) want.push(h);
+    }
+    if (current) for (const p of current.pages) for (const h of pageAssets(p)) keep.add(h);
+    const have = new Set(await tx('assets', 'readonly', (st) => reqP(st.getAllKeys())));
+    const missing = [...new Set(want)].filter((h) => !have.has(h));
+    offlineJob.total = missing.length; offlineJob.done = 0; offlineJob.failed = 0; tell();
+    if (missing.length && navigator.onLine) {
+      let i = 0;
+      const worker = async () => {
+        while (i < missing.length) {
+          const h = missing[i++];
+          try { await fetchAsset(h); } catch (e) { offlineJob.failed++; }
+          offlineJob.done++; tell();
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+    }
+    // pictures no notebook here needs any more (and that are on the Pi) give their space back
+    if (Object.keys(prefs.cloudOnly).length) {
+      const all = await tx('assets', 'readonly', (st) => reqP(st.getAll()));
+      const drop = all.filter((a) => a.up && !keep.has(a.h)).map((a) => a.h);
+      if (drop.length) await tx('assets', 'readwrite', (st) => { for (const h of drop) st.delete(h); });
+      for (const h of drop) images.delete(h);
+    }
+  } catch (e) { /* the next sync tries again */ }
+  finally {
+    offlineJob.running = false; tell();
+    if (offlineJob.again) { offlineJob.again = false; setTimeout(keepOffline, 200); }
+  }
+}
+async function setOffline(id, offline) {
+  if (offline) delete prefs.cloudOnly[id]; else prefs.cloudOnly[id] = 1;
+  savePrefs();
+  keepOffline();
+}
+// Settings › Offline notebooks: which ones this device keeps
+async function offlineDialog() {
+  const list = el('div', { class: 'offList' });
+  const head = el('p', { class: 'small' });
+  const progress = el('p', { class: 'small offProgress' });
+  const showHead = async () => {
+    let used = '';
+    if (navigator.storage && navigator.storage.estimate) {
+      try { const e = await navigator.storage.estimate(); used = ' Space used on this device: ' + (e.usage / 1048576).toFixed(1) + ' MB.'; } catch (e) { /* */ }
+    }
+    head.textContent = 'On this device: opens without a connection, with every page, picture and PDF page. Cloud only: kept on the Pi and opened from there (needs a connection); only its cover and words for search stay here.' + used;
+  };
+  const showProgress = () => {
+    const j = offlineJob;
+    progress.textContent = j.running && j.total ? 'Downloading pictures and PDF pages: ' + j.done + ' of ' + j.total + (j.failed ? ' (' + j.failed + ' failed, tried again at the next sync)' : '')
+      : j.running ? 'Checking…' : !navigator.onLine ? 'Offline: downloads wait for a connection.' : 'Up to date.';
+  };
+  const rows = async () => {
+    const recs = (await dbAll()).filter((r) => !r.deleted).sort((a, b) => (a.nb.title || '').localeCompare(b.nb.title || ''));
+    const have = new Set(await tx('assets', 'readonly', (st) => reqP(st.getAllKeys())));
+    list.replaceChildren(...recs.map((r) => {
+      const hs = r.stub ? [] : [...new Set(r.nb.pages.flatMap(pageAssets))];
+      const missing = hs.filter((h) => !have.has(h)).length;
+      const state = r.stub ? 'on the Pi only' : missing ? missing + ' of ' + hs.length + ' pictures / PDF pages still to download' : 'all on this device';
+      return el('div', { class: 'offRow' },
+        el('div', { class: 'offName' }, el('b', {}, r.nb.title || 'Notebook'), el('span', { class: 'meta' }, ' ' + [folderName(r.nb.folder), plural(pageCount(r), 'page'), state].filter(Boolean).join(' · '))),
+        choiceRow([['on', 'On this device'], ['cloud', 'Cloud only']], isCloudOnly(r.id) ? 'cloud' : 'on', (v) => setOffline(r.id, v === 'on')));
+    }));
+  };
+  const all = async (on) => { for (const r of await dbAll()) { if (on) delete prefs.cloudOnly[r.id]; else prefs.cloudOnly[r.id] = 1; } savePrefs(); await rows(); keepOffline(); };
+  let timer = 0;
+  offlineJob.onChange = () => { if (!timer) timer = setTimeout(() => { timer = 0; showProgress(); if (!offlineJob.running) { rows(); showHead(); } }, 300); };
+  await showHead(); showProgress(); await rows();
+  keepOffline();
+  await modal('Offline notebooks', (b, close) => b.append(head,
+    buttonsRow(button('All on this device', () => all(true)), button('All cloud only', () => all(false)), button('Download now', () => { if (navigator.onLine) runSync(); else toast('No connection'); })),
+    progress, list, buttonsRow(button('Done', () => close('ok'), 'primary'))));
+  offlineJob.onChange = null;
+  renderShelf();
+}
+
 // ---- notebooks -------------------------------------------------------------------------------------
 
 function newPage(template, paper, size) {
@@ -477,13 +623,14 @@ async function runSync() {
       if (!rec || (!rec.dirty && rec.rev < s.rev)) {
         const nb = await api('GET', 'api/notebooks/' + s.id);
         nb.pages.forEach(fixPage);
-        await dbPut({ id: s.id, nb, rev: nb.rev, dirty: false, deleted: false, updated: nb.updated });
+        const full = { id: s.id, nb, rev: nb.rev, dirty: false, deleted: false, updated: nb.updated };
+        await dbPut(isCloudOnly(s.id) && !(current && current.id === s.id) ? stubRec(full) : full);
         changedShelf = true;
         if (rec && current && current.id === s.id) reloadCurrent(nb);
       }
     }
     for (const rec of (await dbAll())) {
-      if (!rec.dirty) continue;
+      if (!rec.dirty || rec.stub) continue;          // (a cloud-only stub is never sent: it is not the notebook)
       if (rec.deleted) {
         await api('DELETE', 'api/notebooks/' + rec.id);
         await dbDelete(rec.id);
@@ -506,6 +653,7 @@ async function runSync() {
       }
     }
     if (await takeInbox()) changedShelf = true;
+    setTimeout(() => keepOffline(), 300);
     sync.lastOk = now();
     sync.setState('ok', 'Synced ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
     if (changedShelf && !$('libraryView').hidden) renderShelf();
@@ -555,7 +703,7 @@ async function inboxPrompt(it) {
     buttonsRow(button('Create the notebook', () => close({ to: 'new' }), 'primary')),
     recs.length ? el('label', {}, 'Or add its pages at the end of', el('div', { class: 'list pick' },
       ...recs.slice(0, 30).map((rec) => button(el('span', {}, el('b', {}, rec.nb.title || 'Notebook'),
-        el('span', { class: 'meta' }, '  ' + [folderName(rec.nb.folder), rec.nb.pages.length + ' pages'].filter(Boolean).join(' · '))), () => close({ to: rec.id }))))) : null,
+        el('span', { class: 'meta' }, '  ' + [folderName(rec.nb.folder), pageCount(rec) + ' pages'].filter(Boolean).join(' · '))), () => close({ to: rec.id }))))) : null,
     buttonsRow(button('Throw it away', () => close({ to: 'bin' }), 'danger'), button('Later', () => close(null)))));
   if (!r) return;
   const res = await fetch('api/inbox/' + it.id + '/take', { method: 'POST', headers: { Authorization: 'Bearer ' + getKey() } }).catch(() => null);
@@ -587,7 +735,7 @@ async function addPagesTo(id, pages) {
     changed(); buildPages();
     pageViews[at].div.scrollIntoView({ block: 'start' });
   } else {
-    const rec = await dbGet(id);
+    const rec = await fullRec(await dbGet(id));
     if (!rec) return;
     const at = rec.nb.pages.length;
     rec.nb.pages.push(...pages);
@@ -786,6 +934,7 @@ async function renderShelf() {
     : f.startsWith('tag:') ? (r.nb.tags || []).includes(f.slice(4)) : r.nb.folder === f);
   // search: the titles, tags and the typed text inside
   const matches = (r) => !q || (r.nb.title || '').toLowerCase().includes(q) || (r.nb.tags || []).some((t) => t.toLowerCase().includes(q))
+    || (r.stub && r.stub.text.toLowerCase().includes(q))
     || r.nb.pages.some((p) => (p.texts || []).some((t) => String(t.v).toLowerCase().includes(q))
       || (p.images || []).some((im) => im.tb && im.tb.rows.some((row) => row.some((v) => String(v).toLowerCase().includes(q)))));
   const recs = all.filter((r) => (q ? true : inFolder(r)) && matches(r));
@@ -934,7 +1083,7 @@ function bookCard(r) {
     el('div', { class: 'book' }, bookCover(nb)),
     el('div', { class: 'ledge' }),
     el('div', { class: 'cardMeta' },
-      el('span', { class: 'meta' }, nb.pages.length + (nb.pages.length === 1 ? ' page' : ' pages'), r.dirty ? el('span', { class: 'unsynced' }, ' · not uploaded yet') : null),
+      el('span', { class: 'meta' }, plural(pageCount(r), 'page'), r.dirty ? el('span', { class: 'unsynced' }, ' · not uploaded yet') : null, r.stub ? el('span', { class: 'cloudOnly', title: 'Cloud only: opens from the Pi' }, ' · ☁︎') : null),
       menu));
   card.insertBefore(el('div', { class: 'cardTitle' }, nb.title || 'Notebook'), card.children[2]);
   if ((nb.tags || []).length) card.append(el('div', { class: 'cardTags' }, ...nb.tags.map((t) => el('span', { style: { borderLeft: '3px solid ' + tagColor(t) } }, t))));
@@ -1228,8 +1377,11 @@ async function notebookMenu(rec) {
       button('Rename', () => close('rename')), button('Move to folder…', () => close('move')), button('Tags…', () => close('tags')),
       button(rec.nb.star ? 'Unstar' : 'Star', () => close('star')), button('Cover…', () => close('cover')), button('Duplicate', () => close('dup')),
       button('Export as PDF', () => close('pdf')), button('Export pages as pictures', () => close('png')),
+      button(isCloudOnly(rec.id) ? 'Keep on this device (offline)' : 'Cloud only (free space here)', () => close('offline')),
       button('Delete…', () => close('delete'), 'danger')),
     buttonsRow(button('Close', () => close(null)))));
+  if (r === 'offline') { await setOffline(rec.id, isCloudOnly(rec.id)); toast(isCloudOnly(rec.id) ? 'Cloud only: it opens from the Pi' : 'Kept on this device: downloading what it needs'); renderShelf(); return; }
+  if ((r === 'dup' || r === 'pdf' || r === 'png') && rec.stub) { const full = await fullRec(rec); if (!full) return; rec = full; }
   if (r === 'rename') {
     const t = el('input', { value: rec.nb.title });
     if (await modal('Rename', (b, close) => b.append(t, buttonsRow(button('Cancel', () => close(null)), button('Save', () => close('ok'), 'primary')))) === 'ok') {
@@ -1266,6 +1418,11 @@ async function notebookMenu(rec) {
   renderShelf();
 }
 async function touchRecord(rec) {
+  if (rec.stub) {                 // a cloud-only notebook: changed whole (never the stub sent)
+    const full = await fullRec(rec);
+    if (!full) return;
+    delete rec.stub; Object.assign(rec, full);
+  }
   rec.nb.updated = rec.updated = now(); rec.dirty = true; await dbPut(rec); scheduleSync();
 }
 
@@ -1309,7 +1466,8 @@ async function settings() {
       isAdmin() ? 'The main key: you decide who else can use Pi Notes and what they see.' : permsText(account.perms)))) : null,
     getKey() ? el('div', { class: 'list' }, button('Your name and colour…', () => close('me')), isAdmin() ? button('People and permissions…', () => close('people'), 'primary') : null) : null,
     el('label', { class: 'check' }, finger, 'Draw with a finger too (off: the Apple Pencil writes, fingers scroll)'),
-    el('div', { class: 'list' }, button('Palm protection and your hand…', () => close('palm')), button('Keyboard, suggestions and numbers…', () => close('typing'))),
+    el('div', { class: 'list' }, button('Palm protection and your hand…', () => close('palm')), button('Keyboard, suggestions and numbers…', () => close('typing')),
+      getKey() && canNotes() ? button('Offline notebooks…', () => close('offline')) : null),
     el('p', { class: 'small' }, 'Linked to the Pi: ' + (getKey() ? 'yes' : 'no') + '. Last sync: ' + (sync.lastOk ? new Date(sync.lastOk).toLocaleString() : 'not yet') + '. ' + used),
     el('p', { class: 'small' }, 'Add Pi Notes to the Home Screen (Safari: Share › Add to Home Screen): it opens like an app, works offline, and the iPad keeps its notes.'),
     el('div', { class: 'list' }, button(getKey() ? 'Sign in with another key' : 'Enter the key', () => close('key')), getKey() ? button('Sign out on this device', () => close('forget'), 'danger') : null),
@@ -1319,6 +1477,7 @@ async function settings() {
   if (r === 'me') await myNameDialog();
   if (r === 'palm') await palmDialog();
   if (r === 'typing' && window.typingDialog) await typingDialog();
+  if (r === 'offline') await offlineDialog();
   if (r === 'people') await peopleDialog();
   if (r === 'forget') await signOut();
 }
@@ -1655,12 +1814,14 @@ function fontOf(l, scale) {
 }
 const measureCtx = document.createElement('canvas').getContext('2d');
 function textFont(t, scale) { return fontOf(lookOf(t), scale); }
-function measureRun(text, l) { measureCtx.font = fontOf(l, 1); return measureCtx.measureText(text).width; }
+// measured large (a small size is rounded to whole pixels, and then words land elsewhere once zoomed)
+function measureRun(text, l) { measureCtx.font = fontOf(l, 16); return measureCtx.measureText(text).width / 16; }
 
 // the laid-out lines: [{ frags: [{ text, l (look), x, w, space }], w, top, h, big (largest size), end }]
 const layoutCache = new WeakMap();
+let fontEpoch = 0;            // a font arrived: text is measured again
 function layoutText(t) {
-  const key = JSON.stringify([t.v, t.r, t.w, t.s, t.f, t.b, t.i, t.u, t.st, t.c, t.up, t.ls, t.lh, t.al]);
+  const key = JSON.stringify([fontEpoch, t.v, t.r, t.w, t.s, t.f, t.b, t.i, t.u, t.st, t.c, t.up, t.ls, t.lh, t.al]);
   const hit = layoutCache.get(t);
   if (hit && hit.key === key) return hit.lines;
   const box = lookOf(t);
@@ -1787,7 +1948,13 @@ function drawText(ctx, t, scale, dark) {
       const color = inkColor(l.c, dark && !t.bg && !l.hl);
       ctx.fillStyle = ctx.strokeStyle = color;
       ctx.font = fontOf(l, scale);
-      if (!p.f.space) ctx.fillText(p.f.text, p.x * scale, p.y * scale);
+      if (!p.f.space) {
+        // exactly as wide as laid out, at every zoom (fonts at different sizes are not quite in proportion)
+        const want = p.f.w * scale, got = ctx.measureText(p.f.text).width;
+        if (got > 0 && Math.abs(got - want) > 0.25) {
+          ctx.save(); ctx.translate(p.x * scale, p.y * scale); ctx.scale(want / got, 1); ctx.fillText(p.f.text, 0, 0); ctx.restore();
+        } else ctx.fillText(p.f.text, p.x * scale, p.y * scale);
+      }
       if ((l.u || l.st) && (!p.f.space || placed.some((q) => q.x > p.x && !q.f.space))) {
         ctx.lineWidth = Math.max(1, p.size * 0.06 * scale);
         if (l.u) { ctx.beginPath(); ctx.moveTo(p.x * scale, (p.y + p.size * 1.05) * scale); ctx.lineTo((p.x + p.w) * scale, (p.y + p.size * 1.05) * scale); ctx.stroke(); }
@@ -1991,7 +2158,7 @@ let editing = null;        // the text box being written: { pv, t, orig, snap, b
 let saveTimer = 0, savePending = false;
 
 async function openNotebook(id) {
-  const rec = await dbGet(id);
+  const rec = await fullRec(await dbGet(id));
   if (!rec) return;
   current = rec.nb;
   current.pages.forEach(fixPage);
@@ -2056,6 +2223,7 @@ async function flushSave() {
   const nb = current;
   const rec = (await dbGet(nb.id)) || { id: nb.id, rev: currentRev };
   rec.nb = nb; rec.dirty = true; rec.deleted = false; rec.updated = nb.updated;
+  delete rec.stub;
   await dbPut(rec);
 }
 window.addEventListener('pagehide', () => { commitText(); flushSave(); });
@@ -2227,8 +2395,11 @@ function buildOptions() {
     for (const [k, v] of Object.entries(RN_SHAPES)) shapes.append(button(el('span', {}, RN_SHAPE_ICONS[k]), set(() => { cancelShaping(); S.shape = k; }), k === S.shape ? 'on' : '', { title: v, 'aria-label': v }));
     const target = prefs.rn.palette === 'fill' ? 'fill' : 'stroke';
     o.append(el('div', { class: 'grp wide' }, shapes),
-      grp(lbl(RN_SHAPES[S.shape] + (MULTI_TAP.has(S.shape) ? ': a tap for each point' : '')),
-        seg([['smooth', 'Smooth'], ['rough', 'Hand-drawn']], S.style, (v) => { S.style = v; })),
+      grp(lbl(RN_SHAPES[S.shape] + (MULTI_TAP.has(S.shape) ? ': a tap for each point' : JS_SHAPES.has(S.shape) ? ': drag from corner to corner' : '')),
+        seg([['smooth', 'Smooth'], ['rough', 'Hand-drawn']], S.style, (v) => { S.style = v; }),
+        S.shape === 'star' ? slider('Points', S.starN || 5, 3, 12, 1, (v) => { S.starN = v; }) : null,
+        S.shape === 'star' ? slider('Inner size', Math.round((S.starIn || 0.42) * 100), 15, 90, 1, (v) => { S.starIn = v / 100; }, (v) => v + '%') : null,
+        S.shape === 'spiral' ? slider('Turns', S.turns || 3, 1, 10, 0.5, (v) => { S.turns = v; }) : null),
       grp(button(el('span', {}, el('i', { style: { background: S.color } }), 'Outline'), set(() => { prefs.rn.palette = 'stroke'; }), 'well' + (target === 'stroke' ? ' on' : '')),
         button(el('span', {}, el('i', { class: S.fill ? '' : 'none', style: { background: S.fill || 'transparent' } }), 'Fill'), set(() => { prefs.rn.palette = 'fill'; }), 'well' + (target === 'fill' ? ' on' : '')),
         palette(target === 'fill' ? S.fill : S.color, (c) => { if (target === 'fill') S.fill = c; else S.color = c; }, null, target === 'fill')),
@@ -2288,7 +2459,34 @@ function buildOptions() {
       check('Only markers', prefs.eraseHlOnly, (v) => { prefs.eraseHlOnly = v; }),
       button('Clear the page…', () => clearPage(), 'danger')));
   } else if (tool === 'lasso') {
-    o.append(grp(el('p', { class: 'hint' }, 'Circle strokes, text or pictures; drag them, or the corner to resize.'),
+    flushStyle();
+    const strokes = selection ? [...selection.strokes] : [];
+    if (selection && (strokes.length || selection.texts.size)) {
+      const L = strokes.length ? strokeLook(strokes[0]) : { color: [...selection.texts][0].c };
+      const shapes = strokes.filter((x) => (x.t === 'rn' ? !!x.j.shape : x.t === 'shape'));
+      const n = strokes.length + selection.texts.size + selection.images.size;
+      const what = n > 1 ? 'the ' + n + ' chosen things' : shapes.length ? 'the shape' : strokes.length ? 'the line' : 'the text';
+      o.append(grp(lbl('Colour of ' + what), palette(L.color, (c) => applyStyle({ color: c }, true))));
+      if (strokes.length) {
+        o.append(grp(slider('Thickness', Math.round(L.width * 10) / 10, 0.5, 40, 0.5, (v) => applyStyle({ width: v })),
+          L.a != null ? slider('Opacity', Math.round(L.a * 100), 5, 100, 5, (v) => applyStyle({ a: v / 100 }), (v) => v + '%') : null));
+      }
+      if (shapes.length) {
+        const sl = strokeLook(shapes[0]);
+        o.append(grp(lbl('Fill'), palette(sl.fill, (c) => applyStyle({ fill: c }, true), null, true)),
+          sl.look === 'smooth' || sl.look === 'rough' ? grp(seg([['smooth', 'Smooth'], ['rough', 'Hand-drawn']], sl.look, (v) => applyStyle({ look: v }, true)),
+            sl.look === 'smooth' ? select('Line', sl.line || 'solid', [['solid', 'Solid'], ['dotted', 'Dotted'], ['dashed_narrow', 'Dashed'], ['dashed_equidistant', 'Dashed (even)']], (v) => applyStyle({ line: v }, true)) : null) : null);
+      }
+      const h = editHandles();
+      if (h) {
+        const canDrop = selection.pt != null && selection.pt < h.v.length && ((h.k === 'polygon' && h.v.length > 3) || (h.k === 'polyline' && h.v.length > 2));
+        o.append(grp(lbl(h.mids ? 'Drag a dot to move a corner; a small dot adds one' : 'Drag the dots to change the shape'),
+          check('Snap to points and angles', prefs.pointSnap !== false, (v) => { prefs.pointSnap = v; }),
+          h.k === 'rect' ? check('Keep it a rectangle', !!prefs.keepRect, (v) => { prefs.keepRect = v; }) : null,
+          canDrop ? button('Remove this corner', () => removePoint(), 'danger') : null));
+      }
+    }
+    o.append(grp(el('p', { class: 'hint' }, 'Circle strokes, text or pictures, or tap a line; drag them, or the corner to resize.'),
       button('Select all on this page', () => selectAll()), button('Paste', () => pasteClip(), '', { disabled: !clip })));
   } else if (tool === 'laser') {
     o.append(grp(lbl('Laser pointer: it fades away, nothing is kept'), palette(prefs.laser || '#e01b24', (c) => { prefs.laser = c; }, ['#e01b24', '#2747b8', '#33d17a', '#f6d32d', '#9141ac'])));
@@ -2296,7 +2494,7 @@ function buildOptions() {
     o.append(el('p', { class: 'hint' }, 'Hand: the Pencil and fingers scroll; pinch to zoom. Nothing gets drawn.'));
   }
   if (o.childNodes.length) {
-    o.append(button('×', () => { panelOpen = false; textForSel = false; buildToolbar(); }, 'icon small close', { 'aria-label': 'Close' }));
+    o.append(button('×', () => { if (tool === 'lasso' && selection) { prefs.selStyle = false; savePrefs(); } panelOpen = false; textForSel = false; buildToolbar(); }, 'icon small close', { 'aria-label': 'Close' }));
     o.prepend(menuGrip());
   }
   o.hidden = !show || !o.childNodes.length;
@@ -2645,7 +2843,7 @@ const TILE_AHEAD = 0.35;       // tiles this much of the screen past its edges a
 const TILE_KEEP = 1;           // and tiles further than this many screens away are let go
 const TILE_MAX = 110;          // at most this many tiles kept (about 110 MB)
 const tilePool = [];
-let winFrame = 0, zoomTimer = 0, aheadFrame = 0, tileCount = 0;
+let winFrame = 0, zoomTimer = 0, aheadFrame = 0, tileCount = 0, backFrame = 0, backCount = 0, settling = false;
 const pageDpr = () => Math.min(window.devicePixelRatio || 1, 3);
 
 function buildPages() {
@@ -2664,7 +2862,7 @@ function makePageView(page, i) {
   live.width = live.height = 0;
   const sheet = el('div', { class: 'sheet' }, live);
   div.append(sheet, hit, el('span', { class: 'pageNo' }, String(i + 1)));
-  const pv = { page, div, sheet, live, hit, tiles: new Map(), scale: 1, want: 1, cssW: 1, vis: null, liveKey: '', skip: null };
+  const pv = { page, div, sheet, live, hit, tiles: new Map(), old: [], back: null, scale: 1, want: 1, cssW: 1, vis: null, liveKey: '', skip: null };
   attachInput(pv);
   return pv;
 }
@@ -2675,7 +2873,12 @@ function dropTile(pv, key) {
   t.c.remove();
   if (tilePool.length < 24) tilePool.push(t.c); else { t.c.width = 0; t.c.height = 0; }
 }
+function freeCanvas(c) { c.remove(); if (tilePool.length < 24) tilePool.push(c); else { c.width = 0; c.height = 0; } }
+// the tiles of an earlier size, kept (stretched) until the new ones are all drawn
+function dropOld(pv) { for (const t of pv.old) freeCanvas(t.c); pv.old = []; }
+function dropBack(pv) { if (pv.back) { for (const t of pv.back.tiles.values()) { freeCanvas(t.c); backCount--; } pv.back = null; } }
 function releaseView(pv) {
+  dropOld(pv); dropBack(pv);
   for (const k of [...pv.tiles.keys()]) dropTile(pv, k);
   pv.live.width = 0; pv.live.height = 0; pv.liveKey = ''; pv.vis = null;
 }
@@ -2693,29 +2896,76 @@ function layoutPages(settleLater) {
     pv.cssW = cssW;
     pv.want = cssW * dpr / W;
     for (const t of pv.tiles.values()) placeTile(pv, t);
+    for (const t of pv.old) placeTile(pv, t);
+    if (pv.back) for (const t of pv.back.tiles.values()) placeTile(pv, t);
     if (pv.liveKey) placeLive(pv);
   }
   if (selection) showSelectionBox();
   clearTimeout(zoomTimer); zoomTimer = 0;
-  if (settleLater) zoomTimer = setTimeout(settleZoom, 140);
-  else updateWindows();
+  if (settleLater) {
+    zoomTimer = setTimeout(settleZoom, 140);
+    // zooming out uncovers paper the drawn tiles don't reach: draw it now (zooming in just stretches them)
+    if (!backFrame) backFrame = requestAnimationFrame(fillBack);
+  } else updateWindows();
+}
+// while zooming out: the page around what was drawn, a little less sharp, under the drawn tiles,
+// a few tiles a frame (only the ones newly uncovered)
+function fillBack() {
+  backFrame = 0;
+  if (!current || !zoomTimer) return;
+  const vr = $('pages').getBoundingClientRect();
+  const t0 = performance.now();
+  let more = false;
+  for (const pv of pageViews) {
+    const r = pv.div.getBoundingClientRect();
+    if (!r.width || r.bottom < vr.top || r.top > vr.bottom || r.right < vr.left || r.left > vr.right) continue;
+    const drawn = pv.tiles.size || pv.old.length;
+    if (drawn && pv.want >= pv.scale * 0.97 && !pv.back) continue;           // zooming in: the stretched tiles cover it
+    // half as sharp: it is only seen while the fingers move
+    if (pv.back && (pv.want < pv.back.scale * 1.2 || pv.want > pv.back.scale * 3.2)) dropBack(pv);
+    if (!pv.back) pv.back = { scale: pv.want * 0.5, tiles: new Map() };
+    const b = pv.back;
+    // where the sharp tiles already are (page units), nothing is needed under them
+    let cov = null;
+    for (const t of pv.tiles.values()) {
+      if (t.dirty) continue;
+      const x0 = t.tx * TILE / t.scale, y0 = t.ty * TILE / t.scale, x1 = (t.tx + 1) * TILE / t.scale, y1 = (t.ty + 1) * TILE / t.scale;
+      cov = cov ? [Math.min(cov[0], x0), Math.min(cov[1], y0), Math.max(cov[2], x1), Math.max(cov[3], y1)] : [x0, y0, x1, y1];
+    }
+    tilesIn(pageArea(pv, r, vr, 0.1, b.scale), (tx, ty) => {
+      const key = tx + ',' + ty;
+      if (b.tiles.has(key) || more) return;
+      if (cov && tx * TILE / b.scale >= cov[0] && ty * TILE / b.scale >= cov[1] && (tx + 1) * TILE / b.scale <= cov[2] && (ty + 1) * TILE / b.scale <= cov[3]) return;
+      if (performance.now() - t0 > 9 || backCount > 48) { more = backCount <= 48; return; }
+      const c = tilePool.pop() || el('canvas', { class: 'tile' });
+      if (c.width !== TILE) { c.width = TILE; c.height = TILE; }
+      const t = { c, tx, ty, scale: b.scale, dirty: true };
+      b.tiles.set(key, t); backCount++;
+      pv.sheet.insertBefore(c, pv.sheet.firstChild);
+      placeTile(pv, t);
+      drawTile(pv, t);
+    });
+  }
+  if (more) backFrame = requestAnimationFrame(fillBack);
 }
 function settleZoom() { clearTimeout(zoomTimer); zoomTimer = 0; updateWindows(); }
+let settleFrame = 0;
 window.addEventListener('resize', () => { if (current) { commitText(); layoutPages(); } });
 $('pages').addEventListener('scroll', () => scheduleWindows(), { passive: true });
 function scheduleWindows() { if (!winFrame) winFrame = requestAnimationFrame(() => { winFrame = 0; updateWindows(); }); }
 
 // CSS pixels for device pixels drawn at the tiles' scale (while a zoom settles, they stretch)
 const cssPer = (pv, t) => pv.want / (t ? t.scale : pv.scale) / pageDpr();
+// moved and stretched with a transform: no layout while zooming
 function placeTile(pv, t) {
-  const k = cssPer(pv, t), z = TILE * k;
-  t.c.style.cssText = `left:${t.tx * z}px;top:${t.ty * z}px;width:${z}px;height:${z}px`;
+  const d = pageDpr(), f = pv.want / t.scale, z = TILE * f / d;
+  t.c.style.cssText = `width:${TILE / d}px;height:${TILE / d}px;transform-origin:0 0;transform:translate(${t.tx * z}px,${t.ty * z}px)${f === 1 ? '' : ` scale(${f})`}`;
 }
 
 // the part of a page on the screen (m: and this much of the screen around it), in device pixels at its new scale
-function pageArea(pv, r, vr, m) {
-  const k = pv.want * W / r.width / pv.want;   // page units per CSS pixel
-  const s = pv.want, pw = W * s, phh = ph(pv.page) * s;
+function pageArea(pv, r, vr, m, scale) {
+  const k = W / r.width;   // page units per CSS pixel
+  const s = scale || pv.want, pw = W * s, phh = ph(pv.page) * s;
   const a = [Math.max(0, (vr.left - m * vr.width - r.left) * k * s), Math.max(0, (vr.top - m * vr.height - r.top) * k * s),
     Math.min(pw, (vr.right + m * vr.width - r.left) * k * s), Math.min(phh, (vr.bottom + m * vr.height - r.top) * k * s)];
   return a[2] > a[0] && a[3] > a[1] ? a : null;
@@ -2726,11 +2976,15 @@ function tilesIn(a, fn) {
 }
 
 // draws the tiles on the screen now; the ones near it a little later; lets go of the far ones
-function updateWindows() {
+// all: draw every tile on the screen now (before writing); otherwise after a zoom the sharp tiles come a
+// few a frame, the middle of the screen first, over the stretched ones
+function updateWindows(all) {
   if (!current || !pageViews.length || zoomTimer) return;
   const vr = $('pages').getBoundingClientRect();
   if (!vr.width || !vr.height) return;
   const writing = activePointer && activePointer.pv;
+  const t0 = performance.now();
+  settling = false;
   for (const pv of pageViews) {
     const r = pv.div.getBoundingClientRect();
     if (!r.width) continue;
@@ -2740,11 +2994,31 @@ function updateWindows() {
     }
     const vis = pageArea(pv, r, vr, 0);
     pv.vis = vis;
-    if (pv === writing && pv.scale === pv.want) continue;
-    const rescale = pv.scale !== pv.want;
+    if (pv === writing && pv.scale === pv.want && !pv.old.length) continue;
+    if (pv.scale !== pv.want) {
+      // the old size stays on the screen (stretched) until the new one covers it
+      // (only the ones on the screen: canvas memory is scarce on an iPad)
+      for (const [k, t] of [...pv.tiles]) {
+        if (t.scale === pv.want) continue;
+        pv.tiles.delete(k); tileCount--;
+        const a = pageArea(pv, r, vr, 0, t.scale);
+        if (a && t.tx * TILE < a[2] && (t.tx + 1) * TILE > a[0] && t.ty * TILE < a[3] && (t.ty + 1) * TILE > a[1]) pv.old.push(t); else freeCanvas(t.c);
+      }
+      if (pv.old.length > 48) for (const t of pv.old.splice(0, pv.old.length - 48)) freeCanvas(t.c);
+    }
     pv.scale = pv.want;
-    tilesIn(vis, (tx, ty) => ensureTile(pv, tx, ty));
-    if (rescale) for (const [k, t] of [...pv.tiles]) if (t.scale !== pv.scale) dropTile(pv, k);     // the old size, now covered
+    const need = [];
+    tilesIn(vis, (tx, ty) => { const t = pv.tiles.get(tx + ',' + ty); if (!t || t.dirty) need.push([tx, ty]); });
+    if (need.length && (pv.old.length || pv.back) && !all) {
+      const cx = (vis[0] + vis[2]) / 2 / TILE - 0.5, cy = (vis[1] + vis[3]) / 2 / TILE - 0.5;
+      need.sort((a, b) => Math.hypot(a[0] - cx, a[1] - cy) - Math.hypot(b[0] - cx, b[1] - cy));
+    }
+    let done = true;
+    for (const [tx, ty] of need) {
+      if (!all && (pv.old.length || pv.back) && performance.now() - t0 > 10) { done = false; break; }
+      ensureTile(pv, tx, ty);
+    }
+    if (done) { dropOld(pv); dropBack(pv); } else settling = true;
     // far tiles go (and if there are too many, the furthest)
     const keep = pageArea(pv, r, vr, TILE_KEEP);
     for (const [k, t] of [...pv.tiles]) {
@@ -2753,7 +3027,8 @@ function updateWindows() {
     if (pv.liveKey) liveCtx(pv);
   }
   if (tileCount > TILE_MAX) trimTiles(vr);
-  if (!aheadFrame) aheadFrame = requestAnimationFrame(drawAhead);
+  if (settling) { if (!settleFrame) settleFrame = requestAnimationFrame(() => { settleFrame = 0; updateWindows(); }); }
+  else if (!aheadFrame) aheadFrame = requestAnimationFrame(drawAhead);
 }
 function trimTiles(vr) {
   const all = [];
@@ -2769,7 +3044,7 @@ function trimTiles(vr) {
 // the tiles just past the screen, a few each frame (scrolling then finds them drawn)
 function drawAhead() {
   aheadFrame = 0;
-  if (!current || zoomTimer || activePointer) return;
+  if (!current || zoomTimer || activePointer || settling) return;
   const vr = $('pages').getBoundingClientRect();
   const t0 = performance.now();
   let more = false;
@@ -2841,7 +3116,7 @@ function inkOnPage(pv, st) {
   for (const t of pv.tiles.values()) if (t.scale === pv.scale && tileHits(t, b)) drawStroke(tileCtx(t), st, pv.scale, dark);
 }
 // before a stroke: a zoom that is still settling is drawn now (the stroke is drawn at the new size)
-function settleNow() { if (zoomTimer) settleZoom(); }
+function settleNow() { if (zoomTimer || settling) { clearTimeout(zoomTimer); zoomTimer = 0; updateWindows(true); } }
 
 function visibleIndex() {
   const top = $('pages').getBoundingClientRect().top + 80;
@@ -3096,6 +3371,8 @@ function begin(a, e) {
   a.last = [x, y];
   a.start = [x, y];
   if (a.tool === 'lasso') {
+    const pt = selection && selection.pv === a.pv && pointAt(x, y);
+    if (pt) { a.mode = 'point'; a.point = pt; return; }
     if (selection && selection.pv === a.pv && nearHandle(x, y)) { a.mode = 'resize'; return; }
     if (selection && selection.pv === a.pv && insideBox(selection.box, x, y)) { a.mode = 'move'; a.dx = 0; a.dy = 0; return; }
     clearSelection();
@@ -3104,6 +3381,11 @@ function begin(a, e) {
   }
   if (a.tool === 'eraser') { a.snap = snapshot({ kind: 'page', idx: pageIdx(a.pv.page) }); a.erased = 0; eraseAt(a, x, y); return; }
   if (!ink) { toast('The pens are still loading…'); a.tool = 'none'; return; }
+  if (a.tool === 'shaper' && JS_SHAPES.has(prefs.rn.shaper.shape)) {     // dragged from corner to corner
+    if (shaping) cancelShaping();
+    a.js = true; a.style = rnStyle('shaper');
+    return;
+  }
   const pr = pressure(e);
   if (a.tool === 'shaper' && shaping && shaping.pv === a.pv) {     // the next tap of a shape
     a.ink = shaping.ink;
@@ -3135,6 +3417,7 @@ function move(a, e) {
   const [x, y] = toPage(a.pv, e);
   if (a.tool === 'laser') { laserAdd(a.pv, x, y); return; }
   if (a.tool === 'lasso') {
+    if (a.mode === 'point') { dragPoint(a, x, y); return; }
     if (a.mode === 'move') { a.dx = x - a.start[0]; a.dy = y - a.start[1]; a.tgt = pageAt(e.clientX, e.clientY) || a.pv; drawTransformed(a, a.dx, a.dy, 1); return; }
     if (a.mode === 'resize') {
       const b = selection.box;
@@ -3144,6 +3427,14 @@ function move(a, e) {
     a.pts.push(x, y); drawLasso(a); return;
   }
   if (a.tool === 'eraser') { eraseAt(a, x, y); return; }
+  if (a.js) {
+    a.jsJ = jsShape(a, x, y, e.shiftKey);
+    if (!a.frame) a.frame = requestAnimationFrame(() => {
+      a.frame = 0; clearLive(a.pv);
+      if (a.jsJ) try { drawOps(liveCtx(a.pv), compileOps(JSON.parse(ink.render(JSON.stringify(a.jsJ)))), a.pv.scale, isDarkPaper(a.pv.page.paper)); } catch (err) { /* */ }
+    });
+    return;
+  }
   if (!a.ink) return;
   if (a.snapped) { if (Math.hypot(x - a.holdAt[0], y - a.holdAt[1]) > 3 / a.pv.scale) adjustSnap(a, x, y); return; }
   if (Math.hypot(x - a.last[0], y - a.last[1]) < 0.3) return;
@@ -3161,9 +3452,21 @@ function end(a, cancelled, e) {
   }
   if (a.tool === 'lasso') {
     clearLive(pv);
+    if (a.mode === 'point') { endPoint(a); return; }
     if (a.mode === 'move') { finishTransform(a, a.dx || 0, a.dy || 0, 1); return; }
     if (a.mode === 'resize') { finishTransform(a, 0, 0, a.k || 1); return; }
+    // a tap (a lasso too small to circle anything): the thing under it
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < a.pts.length; i += 2) { x0 = Math.min(x0, a.pts[i]); x1 = Math.max(x1, a.pts[i]); y0 = Math.min(y0, a.pts[i + 1]); y1 = Math.max(y1, a.pts[i + 1]); }
+    if (a.pts.length && Math.max(x1 - x0, y1 - y0) < 10 * W / pv.div.clientWidth) { tapSelect(pv, a.pts[0], a.pts[1]); return; }
     selectInLasso(pv, a.pts);
+    return;
+  }
+  if (a.js) {
+    if (a.frame) { cancelAnimationFrame(a.frame); a.frame = 0; }
+    clearLive(pv);
+    const j = e ? jsShape(a, ...toPage(pv, e), e.shiftKey) : a.jsJ;
+    if (j && !cancelled) keepShape(pv, j, false);
     return;
   }
   if (a.holdT) { clearTimeout(a.holdT); a.holdT = 0; }
@@ -3603,7 +3906,9 @@ function selectThings(pv, strokes, texts, imgs) {
   clearSelection();
   selection = { pv, strokes, texts, images: imgs, box: null };
   if (prefs.tool !== 'lasso') { prefs.tool = 'lasso'; panelOpen = false; savePrefs(); buildToolbar(); }
+  if (prefs.selStyle && !textForSel) panelOpen = true;
   showSelectionBox();
+  if (panelOpen && prefs.tool === 'lasso') buildToolbar();
 }
 function selectionBounds() {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -3628,19 +3933,24 @@ function showSelectionBox() {
   const k = pv.div.clientWidth / W;
   Object.assign(selection.el.style, { left: b[0] * k + 'px', top: b[1] * k + 'px', width: (b[2] - b[0]) * k + 'px', height: (b[3] - b[1]) * k + 'px', transform: '' });
   $('selectionBar').hidden = false;
+  showPoints();
   placeOptions();
 }
 function clearSelection() {
   if (textForSel) { textForSel = false; panelOpen = false; if (current) setTimeout(() => buildToolbar(), 0); }
   if (selection && selection.el) selection.el.remove();
+  if (selection && selection.pel) selection.pel.remove();
+  const had = !!selection;
+  if (styleFrame) flushStyle();
   selection = null;
   $('selectionBar').hidden = true;
+  if (had && panelOpen && prefs.tool === 'lasso' && !textForSel) { if (prefs.selStyle) panelOpen = false; setTimeout(() => buildToolbar(), 0); }
   placeOptions();
 }
 // the selection while dragged or resized (drawn on the live layer, the page without it below)
 function drawTransformed(a, dx, dy, k) {
   const pv = a.pv;
-  if (!a.lifted) { a.lifted = true; paintPage(pv, new Set([...selection.strokes, ...selection.texts, ...selection.images])); }
+  if (!a.lifted) { a.lifted = true; paintPage(pv, new Set([...selection.strokes, ...selection.texts, ...selection.images])); if (selection.pel) selection.pel.style.display = 'none'; }
   // over another page: drawn there (where it lands when let go)
   const tgt = a.tgt || pv, off = pageOffset(pv, tgt);
   if (a.drawnOn && a.drawnOn !== tgt) clearLive(a.drawnOn);
@@ -3749,25 +4059,351 @@ $('selCopy').addEventListener('click', () => {
   selection.strokes = new Set(t.strokes); selection.texts = new Set(t.texts); selection.images = new Set(t.images);
   paintPage(pv); showSelectionBox(); changed();
 });
-$('selColor').addEventListener('click', async () => {
+// ---- the selection's look (the Style menu): colour, thickness, opacity, fill, for one stroke or many
+
+$('selColor').addEventListener('click', () => {
   if (!selection) return;
-  const pick = await modal('Colour', (b, close) => b.append(
-    el('div', { class: 'row' }, ...INKS.concat(HIGHLIGHTS).map((c) => button('', () => close(c), 'swatch big', { style: { background: c }, 'aria-label': c }))),
-    buttonsRow(button('Cancel', () => close(null)))));
-  if (!pick || !selection) return;
-  pushUndo({ kind: 'page', idx: pageIdx(selection.pv.page) });
+  if (prefs.tool !== 'lasso') { prefs.tool = 'lasso'; panelOpen = false; }
+  panelOpen = !panelOpen;
+  textForSel = false;
+  prefs.selStyle = panelOpen;
+  savePrefs(); buildToolbar();
+});
+const hexOf = (c) => (c ? '#' + [c.r, c.g, c.b].map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('') : null);
+// { color, a (opacity), width, fill, look ('smooth'|'rough'|'textured'|'plain'), line }
+function strokeLook(s) {
+  if (s.t !== 'rn') return { color: s.c, a: null, width: s.w, fill: s.f ? s.c : null, look: 'plain' };
+  const k = Object.keys(s.j.style || {})[0], st = (k && s.j.style[k]) || {};
+  return { color: hexOf(st.stroke_color), a: st.stroke_color ? st.stroke_color.a : 1, width: st.stroke_width || 1, fill: hexOf(st.fill_color), look: k, line: st.line_style };
+}
+// a copy of the stroke with a new look
+function restyle(s, patch) {
+  if (s.t !== 'rn') {
+    const n = Object.assign({}, s);
+    if (patch.color) n.c = patch.color;
+    if (patch.width != null) n.w = patch.width;
+    if ('fill' in patch && n.cl) { if (patch.fill) n.f = 1; else delete n.f; }
+    return n;
+  }
+  const j = JSON.parse(JSON.stringify(s.j));
+  let k = Object.keys(j.style)[0];
+  if (patch.look && j.shape && patch.look !== k && (patch.look === 'smooth' || patch.look === 'rough')) {
+    const old = j.style[k], st = JSON.parse(ink.default_style(patch.look)), n = st[patch.look];
+    n.stroke_color = old.stroke_color; n.stroke_width = old.stroke_width;
+    if (old.fill_color) n.fill_color = Object.assign({}, old.fill_color, { a: (patch.look === 'rough' ? 1 : 0.35) * (old.stroke_color ? old.stroke_color.a : 1) });
+    if (patch.look === 'rough') n.seed = seed();
+    if (patch.look === 'smooth') n.line_cap = 'rounded';
+    j.style = st; k = patch.look;
+  }
+  const st = j.style[k];
+  if (patch.color) st.stroke_color = rgba(patch.color, st.stroke_color ? st.stroke_color.a : 1);
+  if (patch.a != null && st.stroke_color) {
+    st.stroke_color.a = patch.a;
+    if (st.fill_color) st.fill_color.a = (k === 'rough' ? 1 : 0.35) * patch.a;
+  }
+  if (patch.width != null) st.stroke_width = patch.width;
+  if ('fill' in patch && j.shape && 'fill_color' in st) st.fill_color = patch.fill ? rgba(patch.fill, (k === 'rough' ? 1 : 0.35) * (st.stroke_color ? st.stroke_color.a : 1)) : null;
+  if (patch.line && k === 'smooth' && j.shape) st.line_style = patch.line;
+  return rnStroke(j, s.hl);
+}
+// sliders change it once a frame; one undo step for a run of changes to the same selection
+let styleFrame = 0, stylePatch = null;
+function applyStyle(patch, now) {
+  if (!selection) return;
+  stylePatch = Object.assign(stylePatch || {}, patch);
+  if (now) { flushStyle(); runStyle(); return; }
+  if (!styleFrame) styleFrame = requestAnimationFrame(() => { styleFrame = 0; runStyle(); });
+}
+function flushStyle() { if (styleFrame) { cancelAnimationFrame(styleFrame); styleFrame = 0; runStyle(); } }
+function runStyle() {
+  const p = stylePatch; stylePatch = null;
+  if (!p || !selection) return;
+  if (!selection.styleSnap || undoStack[undoStack.length - 1] !== selection.styleSnap) {
+    selection.styleSnap = snapshot({ kind: 'page', idx: pageIdx(selection.pv.page) });
+    pushSnap(selection.styleSnap);
+  }
   replaceSelected({
-    strokes: [...selection.strokes].map((s) => {
-      if (s.t !== 'rn') return Object.assign({}, s, { c: pick });
-      const j = JSON.parse(JSON.stringify(s.j));
-      const st = j.style.smooth || j.style.rough || j.style.textured;
-      if (st) st.stroke_color = rgba(pick, st.stroke_color ? st.stroke_color.a : 1);
-      return rnStroke(j, s.hl);
-    }),
-    texts: [...selection.texts].map((t) => Object.assign({}, t, { c: pick })),
+    strokes: [...selection.strokes].map((x) => restyle(x, p)),
+    texts: [...selection.texts].map((t) => (p.color ? Object.assign({}, t, { c: p.color }, t.r ? { r: t.r.map((r) => { const n = Object.assign({}, r); delete n.c; return n; }) } : {}) : t)),
     images: [...selection.images],
   });
-});
+}
+
+// a tap with the lasso: the line (or text, or picture) under it is chosen
+function tapSelect(pv, x, y) {
+  const page = pv.page, u = W / pv.div.clientWidth;
+  for (let i = page.strokes.length - 1; i >= 0; i--) {
+    const s = page.strokes[i], w = s.t === 'rn' ? strokeLook(s).width : s.w;
+    if (hitStroke(s, x, y, 12 * u + w / 2)) { selectThings(pv, new Set([s]), new Set(), new Set()); return true; }
+  }
+  const t = page.texts.slice().reverse().find((b) => x >= b.x - padOf(b) && x <= b.x + b.w + padOf(b) && y >= b.y - padOf(b) && y <= b.y + textHeight(b) + padOf(b));
+  if (t) { selectThings(pv, new Set(), new Set([t]), new Set()); return true; }
+  const im = page.images.slice().reverse().find((m) => x >= m.x && x <= m.x + m.w && y >= m.y && y <= m.y + m.h);
+  if (im) { selectThings(pv, new Set(), new Set(), new Set([im])); return true; }
+  // inside a filled shape
+  for (let i = page.strokes.length - 1; i >= 0; i--) {
+    const s = page.strokes[i];
+    if (s.t !== 'rn' || !s.j.shape || !strokeLook(s).fill) continue;
+    const h = shapeHandles(s.j);
+    if (h && h.closed && h.v.length > 2 && pointInPoly(x, y, h.v.flat())) { selectThings(pv, new Set([s]), new Set(), new Set()); return true; }
+  }
+  return false;
+}
+
+// ---- a shape's points: drag them to change it (snapping to other points and to angles)
+
+const MAX_EDIT_PTS = 40;
+const affPt = (A, x, y) => [A[0] * x + A[2] * y + A[4], A[1] * x + A[3] * y + A[5]];
+// { k (Rnote's kind), v: the points to drag, closed, mids (small dots between them add a point), ell: an ellipse }
+function shapeHandles(j) {
+  const k = j && j.shape && Object.keys(j.shape)[0], sh = k && j.shape[k];
+  if (!sh) return null;
+  const P = (p) => [p[0], p[1]];
+  if (k === 'line') return { k, v: [P(sh.start), P(sh.end)], mids: true };
+  if (k === 'arrow') return { k, v: [P(sh.start), P(sh.tip)] };
+  if (k === 'quadbez') return { k, v: [P(sh.start), P(sh.cp), P(sh.end)], ctl: [1] };
+  if (k === 'cubbez') return { k, v: [P(sh.start), P(sh.cp1), P(sh.cp2), P(sh.end)], ctl: [1, 2] };
+  if (k === 'rect') {
+    const A = sh.affine, [hx, hy] = sh.cuboid.half_extents;
+    return { k, v: [affPt(A, -hx, -hy), affPt(A, hx, -hy), affPt(A, hx, hy), affPt(A, -hx, hy)], closed: true, mids: true };
+  }
+  if (k === 'ellipse') {
+    const A = sh.affine, [rx, ry] = sh.radii;
+    return { k, v: [affPt(A, rx, 0), affPt(A, 0, ry), affPt(A, -rx, 0), affPt(A, 0, -ry)], c: [A[4], A[5]], ell: true, closed: true };
+  }
+  if (k === 'polygon' || k === 'polyline') return { k, v: [P(sh.start), ...sh.path.map(P)], closed: k === 'polygon', mids: true };
+  return null;
+}
+// the chosen thing is one shape with points to drag: its handles
+function editHandles() {
+  if (!selection || selection.strokes.size !== 1 || selection.texts.size || selection.images.size) return null;
+  const s = [...selection.strokes][0];
+  if (s.t !== 'rn' || !s.j.shape) return null;
+  const h = shapeHandles(s.j);
+  if (!h || h.v.length > MAX_EDIT_PTS) return null;
+  h.s = s;
+  h.m = [];
+  if (h.mids) {
+    const n = h.v.length;
+    const u = W / selection.pv.div.clientWidth;      // only on sides long enough for a dot between
+    for (let i = 0; i < (h.closed ? n : n - 1); i++) { const a = h.v[i], b = h.v[(i + 1) % n]; if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 44 * u) h.m.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, i]); }
+  }
+  return h;
+}
+// the shape with point i at x,y (ins: a new point after i)
+function shapeWith(j, h, i, x, y, ins) {
+  const k = h.k, sh = j.shape[k], style = JSON.stringify(j.style);
+  const make = (kind, pts) => JSON.parse(ink.make_shape(kind, new Float64Array(pts.flat()), style));
+  const V = h.v.map((p) => p.slice());
+  if (ins) V.splice(i + 1, 0, [x, y]); else V[i] = [x, y];
+  if (ins) return make(k === 'line' || k === 'polyline' ? 'polyline' : 'polygon', V);
+  const n = JSON.parse(JSON.stringify(j)), ns = n.shape[k];
+  if (k === 'line') { ns.start = V[0]; ns.end = V[1]; return n; }
+  if (k === 'arrow') { ns.start = V[0]; ns.tip = V[1]; return n; }
+  if (k === 'quadbez') { ns.start = V[0]; ns.cp = V[1]; ns.end = V[2]; return n; }
+  if (k === 'cubbez') { ns.start = V[0]; ns.cp1 = V[1]; ns.cp2 = V[2]; ns.end = V[3]; return n; }
+  if (k === 'polygon' || k === 'polyline') { ns.start = V[0]; ns.path = V.slice(1); return n; }
+  if (k === 'ellipse') {
+    const A = sh.affine, cx = A[4], cy = A[5], dx = x - cx, dy = y - cy;
+    const sx = Math.hypot(A[0], A[1]), sy = Math.hypot(A[2], A[3]);
+    let rx = sh.radii[0] * sx, ry = sh.radii[1] * sy, ang = Math.atan2(dy, dx) - i * Math.PI / 2;
+    if (i % 2) ry = Math.max(0.5, Math.hypot(dx, dy)); else rx = Math.max(0.5, Math.hypot(dx, dy));
+    ns.radii = [rx, ry];
+    ns.affine = [Math.cos(ang), Math.sin(ang), -Math.sin(ang), Math.cos(ang), cx, cy];
+    return n;
+  }
+  if (k === 'rect') {
+    if (!prefs.keepRect) return make('polygon', V);
+    // stays a rectangle: the opposite corner stays where it is
+    const A = sh.affine, det = A[0] * A[3] - A[1] * A[2];
+    if (!det) return n;
+    const ux = x - A[4], uy = y - A[5];
+    const lx = (A[3] * ux - A[2] * uy) / det, ly = (-A[1] * ux + A[0] * uy) / det;
+    const [hx, hy] = sh.cuboid.half_extents, sgn = [[-1, -1], [1, -1], [1, 1], [-1, 1]][i];
+    const ox = -sgn[0] * hx, oy = -sgn[1] * hy;
+    const cx = (lx + ox) / 2, cy = (ly + oy) / 2;
+    ns.cuboid.half_extents = [Math.max(0.5, Math.abs(lx - ox) / 2), Math.max(0.5, Math.abs(ly - oy) / 2)];
+    const c = affPt(A, cx, cy);
+    ns.affine = [A[0], A[1], A[2], A[3], c[0], c[1]];
+    return n;
+  }
+  return n;
+}
+// where a dragged point lands: on another point, in line with one, or along a neighbour at a step of 15°
+function snapPoint(pv, h, i, ins, x, y) {
+  if (prefs.pointSnap === false) return { x, y };
+  const u = W / pv.div.clientWidth, r = 12 * u;
+  const others = [];
+  h.v.forEach((p, k) => { if (ins || k !== i) others.push(p); });
+  if (h.ell) others.push(h.c);
+  for (const s of pv.page.strokes) {
+    if (s === h.s || s.t !== 'rn' || !s.j.shape) continue;
+    const b = s.b;
+    if (b && (x < b[0] - 200 || x > b[2] + 200 || y < b[1] - 200 || y > b[3] + 200)) continue;
+    const o = shapeHandles(s.j);
+    if (o && o.v.length <= 200) others.push(...o.v);
+    if (o && o.ell) others.push(o.c);
+  }
+  let best = null, bd = r;
+  for (const p of others) { const d = Math.hypot(p[0] - x, p[1] - y); if (d < bd) { bd = d; best = { x: p[0], y: p[1], ring: true }; } }
+  if (best) return best;
+  // its neighbours (an ellipse: its centre)
+  const n = h.v.length, nb = [];
+  if (h.ell) nb.push(h.c);
+  else if (ins) { nb.push(h.v[i], h.v[(i + 1) % n]); }
+  else if (!(h.k === 'rect' && prefs.keepRect)) {
+    if (i > 0 || h.closed) nb.push(h.v[(i - 1 + n) % n]);
+    if (i < n - 1 || h.closed) nb.push(h.v[(i + 1) % n]);
+  }
+  const step = Math.PI / 12;
+  for (const q of nb) {
+    const dx = x - q[0], dy = y - q[1], L = Math.hypot(dx, dy);
+    if (L < 2 * r) continue;
+    const a = Math.round(Math.atan2(dy, dx) / step) * step, c = Math.cos(a), sn = Math.sin(a), t = dx * c + dy * sn;
+    const px = q[0] + c * t, py = q[1] + sn * t, d = Math.hypot(px - x, py - y);
+    if (d < bd) { bd = d; best = { x: px, y: py, from: q }; }
+  }
+  if (best) return best;
+  // level or upright with any of the points
+  const out = { x, y, guides: [] };
+  let bx = r, by = r;
+  for (const p of others) {
+    if (Math.abs(p[0] - x) < bx) { bx = Math.abs(p[0] - x); out.x = p[0]; out.gx = p; }
+    if (Math.abs(p[1] - y) < by) { by = Math.abs(p[1] - y); out.y = p[1]; out.gy = p; }
+  }
+  return out;
+}
+function drawPointGuides(pv, sp) {
+  const ctx = liveCtx(pv), sc = pv.scale;
+  ctx.save();
+  ctx.strokeStyle = '#3d5afe'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 5]);
+  const line = (a, b) => { ctx.beginPath(); ctx.moveTo(a[0] * sc, a[1] * sc); ctx.lineTo(b[0] * sc, b[1] * sc); ctx.stroke(); };
+  if (sp.from) line(sp.from, [sp.x, sp.y]);
+  if (sp.gx) line(sp.gx, [sp.x, sp.y]);
+  if (sp.gy) line(sp.gy, [sp.x, sp.y]);
+  ctx.setLineDash([]);
+  if (sp.ring) { ctx.beginPath(); ctx.arc(sp.x * sc, sp.y * sc, 10 * sc * W / pv.div.clientWidth, 0, 7); ctx.stroke(); }
+  ctx.restore();
+}
+// the dots on the page (they don't take touches: the lasso finds them)
+function showPoints() {
+  if (selection && selection.pel) { selection.pel.remove(); selection.pel = null; }
+  const h = editHandles();
+  if (!h) return;
+  const pv = selection.pv, k = pv.div.clientWidth / W;
+  const layer = el('div', { class: 'ptLayer' });
+  h.v.forEach((p, i) => layer.append(el('span', { class: 'ptH' + (h.ctl && h.ctl.includes(i) ? ' ctl' : '') + (selection.pt === i ? ' on' : ''), style: { left: p[0] * k + 'px', top: p[1] * k + 'px' } })));
+  h.m.forEach((p) => layer.append(el('span', { class: 'ptH mid', style: { left: p[0] * k + 'px', top: p[1] * k + 'px' } })));
+  if (h.ell) layer.append(el('span', { class: 'ptH ctr', style: { left: h.c[0] * k + 'px', top: h.c[1] * k + 'px' } }));
+  pv.div.append(layer);
+  selection.pel = layer;
+}
+// a dot under x,y: { i, ins } (nearest within reach)
+function pointAt(x, y) {
+  const h = editHandles();
+  if (!h) return null;
+  const u = W / selection.pv.div.clientWidth, reach = 22 * u;
+  let best = null, bd = reach;
+  h.v.forEach((p, i) => { const d = Math.hypot(p[0] - x, p[1] - y); if (d < bd) { bd = d; best = { i, ins: false, h }; } });
+  h.m.forEach((p) => { const d = Math.hypot(p[0] - x, p[1] - y) + 4 * u; if (d < bd) { bd = d; best = { i: p[2], ins: true, h }; } });
+  if (best) {
+    const b = selection.box;     // the resize corner, when nearer
+    if (b && Math.hypot(b[2] - x, b[3] - y) < bd) return null;
+  }
+  return best;
+}
+function dragPoint(a, x, y) {
+  const pv = a.pv, P = a.point;
+  if (!a.lifted) {
+    a.lifted = true;
+    paintPage(pv, new Set([P.h.s]));
+    if (selection.el) selection.el.style.visibility = 'hidden';
+  }
+  const sp = snapPoint(pv, P.h, P.i, P.ins, x, y);
+  let j;
+  try { j = shapeWith(P.h.s.j, P.h, P.i, sp.x, sp.y, P.ins); } catch (e) { return; }
+  a.newS = rnStroke(j, P.h.s.hl);
+  clearLive(pv);
+  drawStroke(liveCtx(pv), a.newS, pv.scale, isDarkPaper(pv.page.paper));
+  drawPointGuides(pv, sp);
+  // the dots follow
+  if (selection.pel) {
+    const h = shapeHandles(j), k = pv.div.clientWidth / W, dots = selection.pel.querySelectorAll('.ptH:not(.mid):not(.ctr)');
+    if (h) h.v.forEach((p, i) => { if (dots[i]) Object.assign(dots[i].style, { left: p[0] * k + 'px', top: p[1] * k + 'px' }); });
+    for (const m of selection.pel.querySelectorAll('.ptH.mid')) m.style.display = 'none';
+  }
+}
+function endPoint(a) {
+  const pv = a.pv;
+  clearLive(pv);
+  if (selection && selection.el) selection.el.style.visibility = '';
+  const P = a.point;
+  selection.pt = P.ins ? P.i + 1 : P.i;
+  if (!a.newS) { if (a.lifted) paintPage(pv); showSelectionBox(); if (panelOpen) buildToolbar(); return; }
+  pushUndo({ kind: 'page', idx: pageIdx(pv.page) });
+  replaceSelected({ strokes: [a.newS], texts: [], images: [] });
+  if (panelOpen) buildToolbar();
+}
+function removePoint() {
+  const h = editHandles();
+  if (!h || selection.pt == null) return;
+  const V = h.v.filter((p, i) => i !== selection.pt);
+  if (V.length < (h.k === 'polygon' ? 3 : 2)) return;
+  let j;
+  try { j = JSON.parse(ink.make_shape(h.k, new Float64Array(V.flat()), JSON.stringify(h.s.j.style))); } catch (e) { return; }
+  pushUndo({ kind: 'page', idx: pageIdx(selection.pv.page) });
+  selection.pt = null;
+  replaceSelected({ strokes: [rnStroke(j, h.s.hl)], texts: [], images: [] });
+  buildToolbar();
+}
+
+// ---- shapes made here: polygons and polylines in a dragged box (corner to corner)
+
+function jsShapePoints(kind, x0, y0, x1, y1) {
+  const S = prefs.rn.shaper, U = [];
+  const ring = (n, rot, rIn) => {
+    for (let i = 0; i < n * (rIn ? 2 : 1); i++) {
+      const a = rot + i * Math.PI * 2 / (n * (rIn ? 2 : 1)), r = rIn && i % 2 ? rIn : 1;
+      U.push([Math.cos(a) * r, Math.sin(a) * r]);
+    }
+  };
+  if (kind === 'triangle') U.push([0.5, 0], [1, 1], [0, 1]);
+  else if (kind === 'right_triangle') U.push([0, 0], [0, 1], [1, 1]);
+  else if (kind === 'diamond') U.push([0.5, 0], [1, 0.5], [0.5, 1], [0, 0.5]);
+  else if (kind === 'parallelogram') U.push([0.25, 0], [1, 0], [0.75, 1], [0, 1]);
+  else if (kind === 'pentagon') ring(5, -Math.PI / 2);
+  else if (kind === 'hexagon') ring(6, 0);
+  else if (kind === 'star') ring(Math.round(S.starN || 5), -Math.PI / 2, S.starIn || 0.42);
+  else if (kind === 'cross') { const a = 1 / 3, b = 2 / 3; U.push([a, 0], [b, 0], [b, a], [1, a], [1, b], [b, b], [b, 1], [a, 1], [a, b], [0, b], [0, a], [a, a]); }
+  else if (kind === 'heart') {
+    for (let i = 0; i < 72; i++) {
+      const t = i / 72 * Math.PI * 2;
+      U.push([16 * Math.sin(t) ** 3, -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t))]);
+    }
+  } else if (kind === 'spiral') {
+    const turns = S.turns || 3, n = Math.max(24, Math.round(turns * 48));
+    for (let i = 0; i <= n; i++) { const t = i / n, a = t * turns * Math.PI * 2; U.push([Math.cos(a) * t, Math.sin(a) * t]); }
+  }
+  // into the box
+  let mx = Infinity, my = Infinity, Mx = -Infinity, My = -Infinity;
+  for (const [u, v] of U) { mx = Math.min(mx, u); Mx = Math.max(Mx, u); my = Math.min(my, v); My = Math.max(My, v); }
+  const w = Mx - mx || 1, hh = My - my || 1;
+  return U.map(([u, v]) => [x0 + (u - mx) / w * (x1 - x0), y0 + (v - my) / hh * (y1 - y0)]);
+}
+function jsShape(a, x, y, shift) {
+  const [x0, y0] = a.start, S = prefs.rn.shaper;
+  let x1 = x, y1 = y;
+  if (shift || S.constraints) {
+    const d = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+    x1 = x0 + Math.sign(x1 - x0 || 1) * d; y1 = y0 + Math.sign(y1 - y0 || 1) * d;
+  }
+  if (Math.hypot(x1 - x0, y1 - y0) < 4) return null;
+  const open = S.shape === 'spiral';
+  const st = JSON.parse(JSON.stringify(a.style));
+  if (open) { const k = Object.keys(st)[0]; if ('fill_color' in st[k]) st[k].fill_color = null; }
+  const pts = jsShapePoints(S.shape, x0, y0, x1, y1).map(([px, py]) => [Math.round(px * 10) / 10, Math.round(py * 10) / 10]);
+  try { return JSON.parse(ink.make_shape(open ? 'polyline' : 'polygon', new Float64Array(pts.flat()), JSON.stringify(st))); } catch (e) { return null; }
+}
 
 // ---- text boxes: written in place, on top of the page
 
@@ -4860,9 +5496,11 @@ if ('serviceWorker' in navigator) {
 }
 
 if (document.fonts) {
-  document.fonts.load('400 20px Fraunces').then(() => document.fonts.load('700 20px Fraunces')).then(() => {
+  Promise.all(['400 20px Fraunces', '700 20px Fraunces', '400 20px "Fraunces Page"', '700 20px "Fraunces Page"', 'italic 400 20px "Fraunces Page"']
+    .map((f) => document.fonts.load(f).catch(() => null))).then(() => {
+    fontEpoch++;
     for (const pv of pageViews) repaint(pv);
-  }).catch(() => {});
+  });
 }
 
 (async function start() {
