@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#efe9dd" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#24211d" media="(prefers-color-scheme: dark)">
+<title>Math · Pi Notes</title>
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css?v=20261209e">
+<link rel="stylesheet" href="lib/math/katex.min.css?v=20261209e">
+<link rel="stylesheet" href="math.css?v=20261209e">
+</head>
+<body class="mathPage">
+<header class="bar mathBar">
+  <a class="backLink" href="/" title="Pi Notes" aria-label="Back to Pi Notes">‹</a>
+  <h1 class="barTitle mathTitle">Math</h1>
+  <nav class="libTabs mathTabs" role="tablist" aria-label="Math tools">
+    <button role="tab" class="libTab" data-tab="solve">Solve</button>
+    <button role="tab" class="libTab" data-tab="graph">Graph</button>
+    <button role="tab" class="libTab" data-tab="calc">Calculator</button>
+    <button role="tab" class="libTab" data-tab="units">Converter</button>
+  </nav>
+  <span class="grow"></span>
+</header>
+
+<main>
+  <!-- solve: type or scan a problem, get the answer and the steps -->
+  <section id="solveView" class="mview" hidden>
+    <div class="solveIn card2">
+      <div class="inRow">
+        <textarea id="problem" rows="1" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Type a problem: 2x + 3 = 7, x^2 − 5x + 6 = 0, derivative of x^2 sin(x), integrate x e^x…" aria-label="Problem"></textarea>
+        <button id="scanBtn" class="icon" title="Scan a problem with the camera or a picture" aria-label="Scan a problem">📷︎</button>
+        <button id="solveBtn" class="primary">Solve</button>
+      </div>
+      <div id="preview" class="preview" aria-live="polite"></div>
+      <div id="mathKeys" class="mathKeys"></div>
+    </div>
+    <div id="examples" class="examples"></div>
+    <div id="answer" class="answer"></div>
+    <div id="history" class="history"></div>
+  </section>
+
+  <!-- graph: a list of expressions and the plane -->
+  <section id="graphView" class="mview graphView" hidden>
+    <aside class="exprPanel">
+      <div id="exprList" class="exprList"></div>
+      <div class="exprAdd">
+        <button id="addExpr">+ Expression</button>
+        <button id="clearExprs" class="flat">Clear all</button>
+      </div>
+      <p class="hint">Try <code>y = x^2</code>, <code>sin(x)</code>, <code>x^2 + y^2 = 25</code>, <code>y &lt; 2x + 1</code>, <code>(cos(t), sin(2t))</code>, <code>r = 1 + cos(θ)</code>, <code>(2, 3)</code>, <code>y = a x^2 {x &gt; 0}</code>. Tap a curve for its points.</p>
+    </aside>
+    <div class="plane">
+      <canvas id="graphCanvas" aria-label="Graph"></canvas>
+      <div class="planeTools">
+        <button id="zoomIn" class="icon" title="Zoom in" aria-label="Zoom in">+</button>
+        <button id="zoomOut" class="icon" title="Zoom out" aria-label="Zoom out">−</button>
+        <button id="zoomHome" class="icon" title="Back to the start" aria-label="Home">⌂</button>
+        <button id="savePng" class="icon" title="Save as a picture" aria-label="Save picture">⤓</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- a scientific calculator -->
+  <section id="calcView" class="mview calcView" hidden>
+    <div class="calcBox card2">
+      <div class="tape" id="tape"></div>
+      <input id="calcIn" class="calcIn" inputmode="none" autocomplete="off" spellcheck="false" aria-label="Calculation">
+      <div class="calcOut"><span id="calcMode" class="calcMode"></span><span id="calcOut"></span></div>
+      <div id="calcKeys" class="calcKeys"></div>
+    </div>
+  </section>
+
+  <!-- units -->
+  <section id="unitsView" class="mview unitsView" hidden>
+    <div id="unitCats" class="unitCats"></div>
+    <div class="card2 unitBox" id="unitBox"></div>
+  </section>
+</main>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="lib/math/math.min.js?v=20261209e"></script>
+<script src="lib/math/katex.min.js?v=20261209e"></script>
+<script src="math-engine.js?v=20261209e"></script>
+<script src="math-graph.js?v=20261209e"></script>
+<script src="math.js?v=20261209e"></script>
+</body>
+</html>

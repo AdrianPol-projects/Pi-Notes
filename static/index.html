@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=20261209d">
+<link rel="stylesheet" href="style.css?v=20261209e">
 </head>
 <body>
 
@@ -36,7 +36,10 @@
 <!-- the library -->
 <section id="libraryView" class="view" hidden>
   <header class="bar">
-    <h1 class="barTitle">Notebooks</h1>
+    <div class="libTabs" role="tablist" aria-label="Library">
+      <button id="tabNotes" role="tab" class="libTab on">Notebooks</button>
+      <button id="tabTools" role="tab" class="libTab">Tools</button>
+    </div>
     <span class="grow"></span>
     <span id="syncStatus" class="sync" role="status"></span>
     <button id="whoBtn" class="whoBtn" hidden></button>
@@ -57,6 +60,7 @@
     <div class="shelfCol">
       <h2 id="shelfTitle" class="shelfTitle">All notebooks</h2>
       <div id="shelf" class="shelf"></div>
+      <div id="toolsGrid" class="toolsGrid" hidden></div>
       <p id="emptyShelf" class="empty" hidden>No notebooks here yet. Make one with <b>New notebook</b>.</p>
     </div>
   </div>
@@ -118,8 +122,8 @@
 
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="office.js?v=20261209d"></script>
-<script src="app.js?v=20261209d"></script>
-<script src="keys.js?v=20261209d"></script>
+<script src="office.js?v=20261209e"></script>
+<script src="app.js?v=20261209e"></script>
+<script src="keys.js?v=20261209e"></script>
 </body>
 </html>

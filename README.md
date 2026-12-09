@@ -1,6 +1,7 @@
 # Pi Notes
 
-Handwritten notebooks, presentations and designs that you host yourself, for example on a Raspberry Pi.
+Handwritten notebooks, presentations, designs, documents, spreadsheets and a maths solver that you host
+yourself, for example on a Raspberry Pi.
 It is one small Python server and a web app that installs on phones, tablets and computers (PWA) and
 works offline.
 
@@ -41,12 +42,46 @@ works offline.
 - Templates, charts, and a timeline for animations.
 - Export PNG, JPG, MP4, WebM, GIF and PowerPoint, made in the browser.
 
+**The library**
+- *Notebooks* shows the notebooks that aren't in a folder, with the folders as tiles above them; a folder
+  opens to show what is in it. Drag a notebook onto a folder to put it there. *All notebooks* is at the bottom
+  of the side list.
+- *Tools* opens a launcher: Presentations, Designs, Documents and Sheets (each opens its own list of files),
+  and Math, Converter and Timer.
+
+**Documents** (like Word or Google Docs)
+- Headings, lists and to-do lists, quotes, code, tables, pictures, links, lines and page breaks; fonts,
+  sizes, colours, highlight, alignment, line spacing.
+- Typing `# `, `- `, `1. `, `[] `, `> ` or `---` at the start of a line formats it.
+- Outline of the headings, find and replace, word count, page size and margins, table of contents.
+- Import Word (.docx), Markdown, web pages and text; export Word (.docx), PDF (print), Markdown, HTML and text.
+- Live editing together with everyone's cursor shown, the same sharing as presentations, and offline editing.
+
+**Sheets** (like Excel or Google Sheets)
+- Formulas with about 400 functions (HyperFormula), filled in as you type, with hints, and references you
+  can tap while writing a formula.
+- Number formats (currency, percent, dates, fractions...), fonts, colours, borders, wrapping, alignment.
+- Several sheets, frozen rows and columns, resizing, inserting and deleting rows, columns and cells
+  (formulas follow), fill handle with series (numbers, dates, weekdays, months), sort, remove duplicates,
+  split text into columns, find and replace, charts from a range.
+- Copy and paste with Excel and Google Sheets; import Excel (.xlsx, with formulas and formatting) and CSV;
+  export Excel (.xlsx), CSV and PDF (print).
+- Live editing together: everyone's chosen cells are shown with their name.
+
+**Math**
+- Solves step by step: equations (linear, quadratic, polynomial, trigonometric, others numerically), systems,
+  inequalities, derivatives, integrals, limits, simplifying and factoring, percentages, matrices.
+- Graphs like Desmos: functions, sliders, polar and parametric curves, inequalities, points; tap a curve to
+  see its zeros, highest and lowest points and crossings.
+- Scan a written or printed problem with the camera (text recognition runs on the device).
+- A scientific calculator and a unit converter.
+
 **People and sharing**
 - The main key (`NOTES_KEY`) is the admin.
 - In *Settings → People and permissions* the admin makes a key for each person, and chooses whether
   they get their own private notebooks and whether they can make presentations and designs.
 - Keys are shown once. The server keeps only a fingerprint of each key.
-- The owner of a presentation or design adds people to it, to edit or only to look.
+- The owner of a presentation, design, document or sheet adds people to it, to edit or only to look.
 - Changes to someone's access apply at once, even while they are working in it.
 - Anyone can be given a share link instead (edit or view), no key needed.
 - *Save a copy as mine* keeps a presentation as it is now in your own space.
@@ -93,7 +128,7 @@ Everything is in `DATA_DIR`. With Docker, that is the `notes-data` volume.
 | `notebooks/`, `history/`, `trash/`, `inbox/`, `folders.json` | The admin's notebooks, earlier versions and trash |
 | `users/<id>/` | The same, for each person who has their own notebooks |
 | `assets/` | Images, stored by content (shared by everyone; only reachable from a notebook or presentation you can open) |
-| `pres/`, `pres-trash/` | Presentations and designs, and deleted ones |
+| `pres/`, `pres-trash/` | Presentations, designs, documents and sheets, and deleted ones |
 | `accounts.json` | People, their key fingerprints and permissions |
 
 Back it up by copying the volume, for example:
@@ -107,14 +142,14 @@ docker run --rm -v pi-notes_notes-data:/data -v "$PWD":/b alpine tar czf /b/note
 | Path | What it is |
 |---|---|
 | `server.py` | Notebooks, sync, assets, accounts API |
-| `slides.py` | Presentations and designs: rooms, live sync (Yjs over WebSocket), share links, members |
+| `slides.py` | Presentations, designs, documents and sheets: rooms, live sync (Yjs over WebSocket), share links, members |
 | `accounts.py` | Keys, people and permissions |
-| `static/` | The web app: `app.js` (notebooks and library), `office.js` (tables, Word, Excel), `keys.js` (suggestions, calculator, scientific keyboard), `slides*.js` (presentations), `design*.js` (designs), `sw.js` (offline) |
+| `static/` | The web app: `app.js` (notebooks and library), `office.js` (tables, Word, Excel), `keys.js` (suggestions, calculator, scientific keyboard), `slides*.js` (presentations), `design*.js` (designs), `collab.js` (what documents and sheets share: connection, sharing, menus), `docs.js` (documents), `sheets.js` (sheets), `math*.js` (Math), `sw.js` (offline) |
 | `ink/` | The handwriting engine (Rust → WebAssembly); see `ink/README.md` to rebuild it |
-| `yjs-build/` | Builds `static/lib/slides-lib.min.js` (Yjs, Quill and friends) with esbuild |
+| `yjs-build/` | Builds `static/lib/slides-lib.min.js` and `static/lib/docs-lib.min.js` (Yjs, Quill and friends) with esbuild |
 
-The app loads no code from other sites: every library is bundled in `static/lib/`. The presentation and
-design pages also send a strict content security policy that allows only their own scripts.
+The app loads no code from other sites: every library is bundled in `static/lib/`. The presentation,
+design, document and sheet pages also send a strict content security policy that allows only their own scripts.
 
 ## Licence
 
@@ -131,6 +166,16 @@ Bundled third-party code keeps its own licence:
 - quill-cursors: MIT
 - [gifenc](https://github.com/mattdesl/gifenc) and [mp4-muxer](https://github.com/Vanilagy/mp4-muxer)
   (`static/lib/video-lib.min.js`): MIT
+- [HyperFormula](https://github.com/handsontable/hyperformula) 3.5.0 (`static/lib/sheets/`): GPL-3.0-only
+  (used under its GPLv3 option; see `static/lib/sheets/HYPERFORMULA-LICENSE.txt`). Version 4 changed to a
+  paid licence, so Pi Notes stays on 3.5.
+- [math.js](https://github.com/josdejong/mathjs) (`static/lib/math/math.min.js`): Apache-2.0
+- [nerdamer](https://github.com/jiggzson/nerdamer) (`static/lib/math/nerdamer.min.js`): MIT
+- [mathsteps](https://github.com/google/mathsteps) (`static/lib/math/mathsteps.min.js`, bundled with the
+  math.js 3.11 it needs): Apache-2.0
+- [KaTeX](https://github.com/KaTeX/KaTeX) and its fonts (`static/lib/math/katex*`, `fonts/`): MIT
+- [Tesseract.js](https://github.com/naptha/tesseract.js) and tesseract.js-core (`static/lib/math/ocr/`):
+  Apache-2.0; the English model (`eng.traineddata.gz`, from tessdata_best): Apache-2.0
 - [Fraunces](https://github.com/undercasetype/Fraunces) font: SIL Open Font License 1.1 (`static/fonts/OFL.txt`).
   `static/fonts/fraunces-page-*.woff2` ("Fraunces Page") are a modified version of it, fixed at one optical
   size so text keeps the same shape at every zoom. They are under the same licence.

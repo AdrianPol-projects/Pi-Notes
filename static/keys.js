@@ -12,7 +12,7 @@ prefs.typing = Object.assign({
   angles: 'deg',
 }, prefs.typing);
 const TY = prefs.typing;
-const KB_VER = '20261209d';
+const KB_VER = '20261209e';
 
 // ---- numbers: 1,234.5 (English) or 1 234,5 (Czech) ------------------------------------------------
 
@@ -645,6 +645,7 @@ const kb = {
     if (!target()) return;
     if (!barFrame) barFrame = requestAnimationFrame(() => { barFrame = 0; renderBar(); place(); });
   },
+  away() { bar.hidden = true; keysEl.hidden = true; place(); },          // the text menu is open: the keys step aside
   close(text) {
     learn(text);
     setTimeout(() => {           // the next box may open straight away (a tap on another one)

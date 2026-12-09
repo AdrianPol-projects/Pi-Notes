@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#efe9dd">
+<title>Sheets</title>
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="/collab.css?v=20261209e">
+<link rel="stylesheet" href="/sheets.css?v=20261209e">
+</head>
+<body data-kind="sheet">
+<div id="app">
+  <header class="topbar">
+    <button id="backBtn" class="icon backBtn" title="Pi Notes" aria-label="Back to Pi Notes" hidden>‹</button>
+    <span class="logo sheetLogo" aria-hidden="true"></span>
+    <input id="titleInput" class="titleInput" aria-label="Sheet title" maxlength="200" spellcheck="false">
+    <nav id="menubar" class="menubar" aria-label="Menus"></nav>
+    <span class="grow"></span>
+    <span id="sync" class="sync connecting" role="status">Connecting…</span>
+    <div id="people" class="people" aria-label="Who is here"></div>
+    <button id="shareBtn" class="share primary" hidden>Share</button>
+  </header>
+  <div id="toolbar" class="toolbar editOnly" role="toolbar" aria-label="Format"></div>
+  <div class="fxBar">
+    <input id="nameBox" class="nameBox" aria-label="Cell or range" spellcheck="false" autocomplete="off">
+    <span class="fxIcon" aria-hidden="true">ƒx</span>
+    <input id="fx" class="fx" aria-label="What is in the cell" spellcheck="false" autocomplete="off" autocapitalize="off">
+  </div>
+  <main id="gridHost" class="gridHost">
+    <canvas id="grid" class="grid"></canvas>
+    <div id="scroller" class="scroller" tabindex="-1"><div id="sizer" class="sizer"></div></div>
+    <div id="chartLayer" class="chartLayer"></div>
+    <textarea id="cellEditor" class="cellEditor" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Cell"></textarea>
+    <div id="fnHint" class="fnHint" hidden></div>
+  </main>
+  <footer class="sheetBar">
+    <button id="addSheet" class="icon small editOnly" aria-label="Add a sheet" title="Add a sheet">+</button>
+    <button id="allSheets" class="icon small" aria-label="All sheets" title="All sheets">☰</button>
+    <div id="tabs" class="tabs" role="tablist"></div>
+    <span id="stats" class="stats"></span>
+    <span id="viewOnly" class="badge" hidden>View only</span>
+    <button id="zoomOut" class="icon small" aria-label="Zoom out">−</button>
+    <button id="zoomLabel" class="flat zoomLabel" title="100%">100%</button>
+    <button id="zoomIn" class="icon small" aria-label="Zoom in">+</button>
+  </footer>
+</div>
+<div id="printArea" class="printArea"></div>
+<div id="toast" class="toast" role="status" hidden></div>
+<div id="fatal" class="fatal" hidden></div>
+<script src="/lib/slides-lib.min.js?v=20261209e"></script>
+<script src="/lib/sheets/hyperformula.full.min.js?v=20261209e"></script>
+<script src="/slides-render.js?v=20261209e"></script>
+<script src="/fileio.js?v=20261209e"></script>
+<script src="/collab.js?v=20261209e"></script>
+<script src="/sheets.js?v=20261209e"></script>
+</body>
+</html>

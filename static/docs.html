@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#efe9dd">
+<title>Documents</title>
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="/lib/quill.core.css?v=20261209e">
+<link rel="stylesheet" href="/collab.css?v=20261209e">
+<link rel="stylesheet" href="/docs.css?v=20261209e">
+</head>
+<body data-kind="doc">
+<div id="app">
+  <header class="topbar">
+    <button id="backBtn" class="icon backBtn" title="Pi Notes" aria-label="Back to Pi Notes" hidden>‹</button>
+    <span class="logo docLogo" aria-hidden="true"></span>
+    <input id="titleInput" class="titleInput" aria-label="Document title" maxlength="200" spellcheck="false">
+    <nav id="menubar" class="menubar" aria-label="Menus"></nav>
+    <span class="grow"></span>
+    <span id="sync" class="sync connecting" role="status">Connecting…</span>
+    <div id="people" class="people" aria-label="Who is here"></div>
+    <button id="shareBtn" class="share primary" hidden>Share</button>
+  </header>
+  <div id="toolbar" class="toolbar editOnly" role="toolbar" aria-label="Format"></div>
+  <main class="docMain">
+    <aside id="outline" class="outline" aria-label="Outline" hidden></aside>
+    <div id="desk" class="desk">
+      <div id="page" class="page"><div id="editor"></div></div>
+    </div>
+  </main>
+  <footer class="statusbar docStatus">
+    <span id="words"></span>
+    <span id="viewOnly" class="badge" hidden>View only</span>
+    <span class="grow"></span>
+    <button id="outlineBtn" class="flat">Outline</button>
+    <button id="zoomOut" class="icon small" aria-label="Zoom out">−</button>
+    <button id="zoomLabel" class="flat zoomLabel" title="100%">100%</button>
+    <button id="zoomIn" class="icon small" aria-label="Zoom in">+</button>
+  </footer>
+</div>
+<div id="picBar" class="picBar editOnly" hidden></div>
+<div id="tableBar" class="picBar editOnly" hidden></div>
+<div id="toast" class="toast" role="status" hidden></div>
+<div id="fatal" class="fatal" hidden></div>
+<script src="/lib/docs-lib.min.js?v=20261209e"></script>
+<script src="/fileio.js?v=20261209e"></script>
+<script src="/collab.js?v=20261209e"></script>
+<script src="/docs.js?v=20261209e"></script>
+</body>
+</html>

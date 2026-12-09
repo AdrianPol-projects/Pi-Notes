@@ -1,0 +1,69 @@
+/* Pi Notes Documents: a white page on the desk */
+.docLogo { background: linear-gradient(135deg, #4dabf7, #1c7ed6); }
+.docLogo::after { left: 7px; top: 5px; width: 12px; height: 16px; border-radius: 2px; background:
+  linear-gradient(#1c7ed6 0 0) 2px 4px / 8px 1.5px no-repeat, linear-gradient(#1c7ed6 0 0) 2px 7.5px / 8px 1.5px no-repeat,
+  linear-gradient(#1c7ed6 0 0) 2px 11px / 5px 1.5px no-repeat, rgba(255,255,255,.95); }
+.toolbar .tb { font-weight: 800; }
+.toolbar .ti { font-style: italic; font-family: Georgia, serif; }
+.toolbar .tu { text-decoration: underline; }
+.toolbar .ts { text-decoration: line-through; }
+.toolbar .fontSel { max-width: 130px; }
+.docMain { flex: 1; min-height: 0; display: flex; }
+.outline { width: 230px; flex: none; overflow-y: auto; background: var(--surface); border-right: 1px solid var(--border); padding: 6px; }
+.outline .mhead { font-size: 11px; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; padding: 7px 9px 4px; }
+.outItem { display: block; width: 100%; text-align: left; background: transparent; font-weight: 500; white-space: normal; padding: 5px 9px; min-height: 0; border-radius: 7px; }
+.outItem.l2 { padding-left: 22px; font-weight: 400; }
+.outItem.l3, .outItem.l4 { padding-left: 34px; font-weight: 400; font-size: 13px; color: var(--dim); }
+.desk { flex: 1; min-width: 0; overflow: auto; background: var(--desk); padding: 24px 16px 80px; -webkit-overflow-scrolling: touch; }
+.page { --pw: 794px; --pm: 96px; width: var(--pw); max-width: 100%; min-height: calc(var(--pw) * 1.414); margin: 0 auto; background: #fff; color: #1b2230;
+  box-shadow: 0 1px 3px rgba(70, 52, 28, .18), 0 8px 30px rgba(70, 52, 28, .10); padding: calc(var(--pm) * .8) var(--pm); border-radius: 2px; }
+.page .ql-container { font: inherit; height: auto; }
+.page .ql-editor { padding: 0; min-height: 60vh; font: 11pt/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1b2230; overflow: visible; -webkit-user-select: text; user-select: text; }
+.page .ql-editor.ql-blank::before { left: 0; right: 0; color: #9aa0ab; font-style: normal; }
+.page .ql-editor p, .page .ql-editor li { margin: 0 0 6pt; }
+.page .ql-editor h1 { font: 600 22pt/1.2 Georgia, "Times New Roman", serif; margin: 16pt 0 8pt; }
+.page .ql-editor h2 { font: 600 16pt/1.25 Georgia, "Times New Roman", serif; margin: 14pt 0 6pt; }
+.page .ql-editor h3 { font-size: 13pt; font-weight: 700; margin: 12pt 0 4pt; }
+.page .ql-editor h4 { font-size: 11.5pt; font-weight: 700; margin: 10pt 0 4pt; color: #3d4656; }
+.page .ql-editor > :first-child { margin-top: 0; }
+.page .ql-editor blockquote { border-left: 4px solid #d0cabd; margin: 6pt 0; padding: 2pt 0 2pt 14px; color: #5a6070; font-style: italic; }
+.page .ql-editor .ql-code-block-container { background: #f6f4ef; border-radius: 6px; padding: 8px 12px; margin: 6pt 0; font: 10pt/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }
+.page .ql-editor code { background: #f3f1ec; border-radius: 4px; padding: 1px 4px; font: .92em ui-monospace, Menlo, Consolas, monospace; }
+.page .ql-editor a { color: #2747b8; text-decoration: underline; }
+.page .ql-editor hr { border: none; border-top: 1px solid #cfc9bc; margin: 12pt 0; }
+.page .ql-editor .pageBreak { border-top: 2px dashed #cfc9bc; margin: 18pt -12px; height: 0; position: relative; }
+.page .ql-editor .pageBreak::after { content: "Page break"; position: absolute; left: 50%; top: -9px; transform: translateX(-50%); background: #fff; padding: 0 8px; font: 11px var(--sans); color: #9aa0ab; }
+.page .ql-editor table { border-collapse: collapse; width: 100%; table-layout: fixed; margin: 6pt 0; }
+.page .ql-editor td { border: 1px solid #cfc9bc; padding: 4px 8px; vertical-align: top; }
+.page .ql-editor td p, .page .ql-editor td { margin: 0; }
+.page .ql-editor .docPic { display: inline-block; max-width: 100%; line-height: 0; vertical-align: bottom; border-radius: 3px; }
+.page .ql-editor .docPic img { max-width: 100%; height: auto; min-width: 24px; min-height: 24px; background: #f1eee7; border-radius: 3px; }
+.page .ql-editor .docPic.on { outline: 3px solid #2f7bf6; outline-offset: 2px; }
+.page .ql-editor li[data-list=checked] > .ql-ui, .page .ql-editor li[data-list=unchecked] > .ql-ui { color: #2747b8; }
+.page .ql-editor li[data-list=checked] { text-decoration: line-through; color: #7d8494; }
+.page .ql-editor ::selection { background: rgba(39, 71, 184, .22); }
+.picBar { position: fixed; z-index: 60; display: flex; align-items: center; gap: 2px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 3px; }
+.picBar button { min-height: 30px; padding: 3px 10px; }
+.tablePick { display: grid; grid-template-columns: repeat(8, 22px); gap: 3px; padding: 4px 8px 8px; }
+.tablePick .tp { width: 22px; height: 22px; min-height: 0; padding: 0; border-radius: 4px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--border); }
+.tablePick .tp.on { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.docStatus { font-size: 12px; color: var(--dim); }
+.modal .checks { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.modal .body > input { width: 100%; margin: 4px 0; }
+.zoomLabel { min-width: 52px; font-variant-numeric: tabular-nums; font-size: 12px; }
+.viewer .ql-editor { cursor: default; }
+@media (max-width: 760px) {
+  .desk { padding: 0; background: #fff; }
+  .page { --pm: 20px !important; box-shadow: none; min-height: 100%; padding: 18px 18px 60px; }
+  .outline { position: absolute; z-index: 20; height: calc(100% - 140px); box-shadow: var(--shadow); }
+}
+@media print {
+  #app { display: block !important; height: auto !important; }
+  .topbar, .toolbar, .statusbar, .outline, .picBar, .toast, .modalBack, .menuPop, .ql-cursor { display: none !important; }
+  .docMain, .desk { display: block; overflow: visible !important; padding: 0 !important; background: #fff !important; }
+  .page { box-shadow: none !important; padding: 0 !important; width: auto !important; min-height: 0 !important; zoom: 1 !important; }
+  .page .ql-editor .pageBreak { border: none; margin: 0; break-after: page; }
+  .page .ql-editor .pageBreak::after { display: none; }
+  .page .ql-editor h1, .page .ql-editor h2, .page .ql-editor h3 { break-after: avoid; }
+  .page .ql-editor tr, .page .ql-editor .docPic { break-inside: avoid; }
+}

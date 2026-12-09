@@ -1,0 +1,65 @@
+/* Pi Notes Sheets */
+.sheetLogo { background: linear-gradient(135deg, #51cf66, #2b8a3e); }
+.sheetLogo::after { left: 5px; top: 6px; width: 16px; height: 14px; border-radius: 2px; background:
+  linear-gradient(rgba(255,255,255,.95) 0 0) 0 0 / 100% 2px no-repeat, linear-gradient(rgba(255,255,255,.95) 0 0) 0 6px / 100% 2px no-repeat,
+  linear-gradient(rgba(255,255,255,.95) 0 0) 0 12px / 100% 2px no-repeat, linear-gradient(rgba(255,255,255,.95) 0 0) 0 0 / 2px 100% no-repeat,
+  linear-gradient(rgba(255,255,255,.95) 0 0) 7px 0 / 2px 100% no-repeat, linear-gradient(rgba(255,255,255,.95) 0 0) 14px 0 / 2px 100% no-repeat; }
+.toolbar .tb { font-weight: 800; }
+.toolbar .ti { font-style: italic; font-family: Georgia, serif; }
+.toolbar .tu { text-decoration: underline; }
+.toolbar .ts { text-decoration: line-through; }
+.toolbar .dec { font-size: 12px; font-variant-numeric: tabular-nums; }
+
+.fxBar { display: flex; align-items: center; gap: 6px; padding: 4px calc(env(safe-area-inset-right) + 8px) 4px calc(env(safe-area-inset-left) + 8px); background: var(--surface); border-bottom: 1px solid var(--border); flex: none; }
+.nameBox { width: 92px; flex: none; font: 600 13px ui-monospace, Menlo, monospace; text-align: center; min-height: 30px; }
+.fxIcon { color: var(--dim); font: italic 600 15px Georgia, serif; flex: none; }
+.fx { flex: 1; font: 14px ui-monospace, Menlo, monospace; min-height: 30px; background: var(--card); }
+
+.gridHost { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #fff; }
+.grid { position: absolute; left: 0; top: 0; pointer-events: none; }
+.scroller { position: absolute; inset: 0; overflow: auto; z-index: 1; outline: none; cursor: cell; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.sizer { pointer-events: none; }
+.chartLayer { position: absolute; right: 0; bottom: 0; overflow: hidden; pointer-events: none; z-index: 2; }
+.chartBox { position: absolute; pointer-events: auto; background: #fff; border-radius: 6px; box-shadow: 0 1px 3px rgba(0,0,0,.18), 0 0 0 1px rgba(0,0,0,.08); touch-action: none; cursor: move; }
+.chartBox canvas { width: 100%; height: 100%; display: block; border-radius: 6px; }
+.chartBox.on { box-shadow: 0 0 0 2px var(--sel, #2f7bf6), 0 4px 16px rgba(0,0,0,.18); }
+.chartGrip { position: absolute; right: -7px; bottom: -7px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px #2747b8; cursor: nwse-resize; display: none; }
+.chartMore { position: absolute; right: 6px; top: 6px; width: 30px; height: 26px; min-height: 0; padding: 0; background: rgba(255,255,255,.9); color: #1b2230; display: none; box-shadow: 0 0 0 1px rgba(0,0,0,.1); }
+.chartBox.on .chartGrip, .chartBox.on .chartMore { display: inline-flex; }
+@media (hover: hover) { .chartBox:hover .chartMore { display: inline-flex; } }
+.cellEditor { position: absolute; z-index: 3; left: -9999px; top: 0; opacity: 0; pointer-events: none; resize: none; overflow: hidden; white-space: pre; border-radius: 0; min-height: 0;
+  padding: 3px 4px; margin: 0; box-shadow: 0 0 0 2px #2747b8, 0 3px 12px rgba(0,0,0,.2); line-height: 1.25; color: #1b2230; outline: none !important; }
+.cellEditor.on { opacity: 1; pointer-events: auto; }
+.fnHint { position: absolute; z-index: 5; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 4px; min-width: 240px; max-width: min(420px, 92vw); }
+.fnHint .hintItem { display: flex; width: 100%; justify-content: flex-start; gap: 10px; background: transparent; font-weight: 400; padding: 4px 8px; min-height: 28px; border-radius: 6px; text-align: left; }
+.fnHint .hintItem b { font: 600 13px ui-monospace, Menlo, monospace; min-width: 90px; }
+.fnHint .hintItem span { color: var(--dim); font-size: 12px; white-space: normal; }
+.fnHint .hintItem.on { background: var(--accent-soft); }
+.fnHint .hintSig { display: flex; flex-direction: column; gap: 2px; padding: 4px 8px; }
+.fnHint .hintSig b { font: 600 13px ui-monospace, Menlo, monospace; }
+.fnHint .hintSig span { color: var(--dim); font-size: 12px; }
+
+.sheetBar { display: flex; align-items: center; gap: 4px; min-height: 38px; padding: 2px calc(env(safe-area-inset-right) + 8px) calc(env(safe-area-inset-bottom) + 2px) calc(env(safe-area-inset-left) + 6px);
+  background: var(--bar); border-top: 1px solid var(--border); flex: none; }
+.tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; flex: 1; min-width: 0; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { background: transparent; font-weight: 500; border-radius: 0 0 8px 8px; padding: 4px 14px; min-height: 30px; flex: none; color: var(--dim); }
+.tab.on { background: var(--card); color: #2b8a3e; font-weight: 700; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.stats { font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40vw; font-variant-numeric: tabular-nums; }
+.zoomLabel { min-width: 52px; font-variant-numeric: tabular-nums; font-size: 12px; }
+.modal .checks { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.modal .body > input { width: 100%; margin: 4px 0; }
+.printArea { display: none; }
+@media (max-width: 700px) {
+  .stats { display: none; }
+  .nameBox { width: 66px; }
+}
+@media print {
+  #app, .toast, .modalBack, .menuPop { display: none !important; }
+  .printArea { display: block; color: #000; font: 11px -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  .printArea h1 { font: 600 16px Georgia, serif; margin: 0 0 8px; }
+  .printArea table { border-collapse: collapse; table-layout: fixed; }
+  .printArea td { border: 1px solid #ddd; padding: 2px 4px; overflow: hidden; white-space: nowrap; vertical-align: bottom; }
+  .printArea.noGrid td { border-color: transparent; }
+  .printArea tr { break-inside: avoid; }
+}

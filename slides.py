@@ -63,6 +63,8 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
        "object-src 'none'; frame-src 'none'; child-src 'self' blob:; base-uri 'none'; form-action 'none'; "
        "frame-ancestors 'none'")
 
+KINDS = {"slides": "Untitled presentation", "design": "Untitled design", "sheet": "Untitled sheet", "doc": "Untitled document"}
+
 ctx = {}            # set by setup(): data_dir, key, failures, client_ip, static_dir
 TOKENS = {}         # share token -> (presentation id, "edit" | "view")
 ROOMS = {}          # presentation id -> Room (while someone has it open, and a minute after)
@@ -855,8 +857,8 @@ async def api_create(request):
     except ValueError:
         body = {}
     body = body if isinstance(body, dict) else {}
-    kind = "design" if body.get("kind") == "design" else "slides"
-    title = str(body.get("title") or ("Untitled design" if kind == "design" else "Untitled presentation"))[:200]
+    kind = body.get("kind") if body.get("kind") in KINDS else "slides"
+    title = str(body.get("title") or KINDS[kind])[:200]
     size = body.get("size")
     if not (isinstance(size, list) and len(size) == 2 and all(isinstance(v, (int, float)) and 50 <= v <= 8000 for v in size)):
         size = None
@@ -898,8 +900,8 @@ async def api_create(request):
     def set_title(doc):
         m = doc.get("meta", type=Map)
         m["title"] = title
-        if kind == "design":
-            m["kind"] = "design"
+        if kind != "slides":
+            m["kind"] = kind
         if size and not src:
             m["size"] = size
     room.server_change(set_title)
@@ -1216,10 +1218,13 @@ def page_headers(request, resp):
     return resp
 
 
+PAGES = {"slides": "slides.html", "design": "design.html", "sheet": "sheets.html", "doc": "docs.html"}
+
+
 def page_for(pid):
-    """design.html for a design, slides.html for a presentation."""
+    """The page of its kind: slides.html for a presentation, design.html, sheets.html, docs.html."""
     meta = read_meta(pres_dir(pid)) if pid else None
-    return "design.html" if meta and meta.get("kind") == "design" else "slides.html"
+    return PAGES.get(meta.get("kind", "slides") if meta else "slides", "slides.html")
 
 
 async def shared_page(request):
@@ -1240,6 +1245,18 @@ async def own_page(request):
 
 async def design_page(request):
     resp = web.FileResponse(ctx["static_dir"] / "design.html")
+    resp.content_type = "text/html"
+    return page_headers(request, resp)
+
+
+async def sheets_page(request):
+    resp = web.FileResponse(ctx["static_dir"] / "sheets.html")
+    resp.content_type = "text/html"
+    return page_headers(request, resp)
+
+
+async def docs_page(request):
+    resp = web.FileResponse(ctx["static_dir"] / "docs.html")
     resp.content_type = "text/html"
     return page_headers(request, resp)
 
@@ -1274,6 +1291,10 @@ def setup(app, *, data_dir_path, key, failures, client_ip, static_dir):
     r.add_get("/slides", own_page)
     r.add_get("/design.html", design_page)
     r.add_get("/design", design_page)
+    r.add_get("/sheets.html", sheets_page)
+    r.add_get("/sheets", sheets_page)
+    r.add_get("/docs.html", docs_page)
+    r.add_get("/docs", docs_page)
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)
     app.on_cleanup.append(on_cleanup)

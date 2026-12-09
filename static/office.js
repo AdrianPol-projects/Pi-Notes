@@ -224,6 +224,7 @@ function startCell(pv, im, r, c) {
         moveCell(r, t.c);
       }
     });
+    ta.addEventListener('focus', () => { if (tableEdit && tableEdit.away) { panelOpen = false; writerBack(false); buildToolbar(); } });
     te.ta = ta;
     pv.div.append(ta);
   }

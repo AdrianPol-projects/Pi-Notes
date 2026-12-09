@@ -58,7 +58,7 @@ const SHAPES = { line: '╱ Line', arrow: '→ Arrow', rect: '▭ Box', ellipse:
 
 // ---- Rnote's stroke engine (rnote-compose, GPL-3.0-or-later, by The Rnote Authors), built for the
 // browser as WebAssembly (ink/, see ../ink): the pens build and draw strokes the way Rnote does.
-const INK_VERSION = '20261209d';
+const INK_VERSION = '20261209e';
 let ink = null;
 const inkReady = import('./ink/pinotes_ink.js?v=' + INK_VERSION).then(async (m) => {
   await m.default({ module_or_path: 'ink/pinotes_ink_bg.wasm?v=' + INK_VERSION });
@@ -907,61 +907,144 @@ async function openLibrary() {
 }
 
 let shelfRender = 0;
+// the two halves of the library: notebooks (folders, tags) and tools (presentations, designs, sheets, documents, maths...)
+const FILE_KINDS = {
+  pres: { name: 'Presentations', one: 'presentation', icon: '▶︎', page: '/slides.html#', make: 'New presentation', blurb: 'Slides to present, live together', color: '#e8590c' },
+  design: { name: 'Designs', one: 'design', icon: '✦', page: '/design#', make: 'New design', blurb: 'Posters, posts, cards, videos', color: '#7048e8' },
+  doc: { name: 'Documents', one: 'document', icon: '¶', page: '/docs#', make: 'New document', blurb: 'Write, format, export to Word or PDF', color: '#1c7ed6' },
+  sheet: { name: 'Sheets', one: 'sheet', icon: '▦', page: '/sheets#', make: 'New sheet', blurb: 'Tables with formulas, like Excel', color: '#2b8a3e' },
+};
+const kindOf = (p) => (p && FILE_KINDS[p.kind] ? p.kind : p && p.kind === 'slides' ? 'pres' : 'pres');
+// what the library shows: null (notebooks), '' (the tools) or a kind of file
+function libKind() {
+  if (prefs.section !== 'tools') return null;
+  return FILE_KINDS[prefs.lib] ? prefs.lib : '';
+}
+function setSection(sec, lib) {
+  prefs.section = sec;
+  if (lib !== undefined) prefs.lib = lib;
+  presLib.showDeleted = false;
+  savePrefs();
+  $('search').value = '';
+  renderShelf();
+}
 async function renderShelf() {
   const q = $('search').value.trim().toLowerCase();
   const ticket = ++shelfRender;
   const all = (await dbAll()).filter((r) => !r.deleted);
   if (ticket !== shelfRender) return;          // a newer redraw is on its way
-  if (prefs.folder && prefs.folder !== 'none' && prefs.folder !== 'pres' && prefs.folder !== 'design' && prefs.folder !== 'star' && !prefs.folder.startsWith('tag:') && !folderById(prefs.folder)) prefs.folder = '';
-  if (!canNotes() && prefs.folder !== 'pres' && prefs.folder !== 'design') prefs.folder = 'pres';
-  renderFolders(all);
-  const isDesign = prefs.folder === 'design';
-  const isPres = prefs.folder === 'pres' || isDesign;
+  // from before there were two halves
+  if (prefs.folder === 'pres' || prefs.folder === 'design') { prefs.section = 'tools'; prefs.lib = prefs.folder; prefs.folder = ''; }
+  if (prefs.folder === 'none') prefs.folder = '';
+  if (prefs.folder && prefs.folder !== 'all' && prefs.folder !== 'star' && !prefs.folder.startsWith('tag:') && !folderById(prefs.folder)) prefs.folder = '';
+  if (!canNotes()) prefs.section = 'tools';
+  const kind = libKind();
+  const tools = kind !== null, isPres = !!kind;
   document.body.classList.toggle('presMode', isPres);
+  document.body.classList.toggle('toolsMode', tools);
+  document.body.classList.toggle('toolsHome', kind === '');
   document.body.classList.toggle('noNotes', !canNotes());
-  $('newNotebook').hidden = isPres && !canCreate();
-  $('importBtn').hidden = isPres && !canCreate();
+  $('tabNotes').classList.toggle('on', !tools);
+  $('tabTools').classList.toggle('on', tools);
+  $('tabNotes').hidden = !canNotes();
+  $('tabNotes').setAttribute('aria-selected', String(!tools));
+  $('tabTools').setAttribute('aria-selected', String(tools));
+  const K = FILE_KINDS[kind];
+  $('newNotebook').hidden = (tools && !canCreate()) || kind === '';
+  $('importBtn').hidden = (tools && !canCreate()) || kind === '';
   $('shareHelp').hidden = !canNotes();
   renderWho();
-  $('newNotebook').textContent = isDesign ? 'New design' : isPres ? 'New presentation' : 'New notebook';
-  document.querySelector('#libraryView .barTitle').textContent = isDesign ? 'Designs' : isPres ? 'Presentations' : 'Notebooks';
-  $('search').placeholder = isDesign ? 'Search designs' : isPres ? 'Search presentations' : 'Search notebooks';
-  $('importBtn').title = isDesign ? 'A new design from a picture, a PDF or PowerPoint' : isPres ? 'A new presentation from PowerPoint, a PDF or an outline' : 'A new notebook from a PDF, pictures or a backup';
-  if (isPres) { await renderPresentations(); return; }
-  for (const old of [...document.querySelectorAll('.presFoot')]) old.remove();
+  $('newNotebook').textContent = K ? K.make : 'New notebook';
+  $('search').placeholder = K ? 'Search ' + K.name.toLowerCase() : 'Search notebooks';
+  $('importBtn').title = kind === 'design' ? 'A new design from a picture, a PDF or PowerPoint' : kind === 'pres' ? 'A new presentation from PowerPoint, a PDF or an outline'
+    : kind === 'sheet' ? 'A new sheet from Excel (.xlsx) or CSV' : kind === 'doc' ? 'A new document from Word (.docx), text or Markdown' : 'A new notebook from a PDF, pictures or a backup';
+  for (const old of [...document.querySelectorAll('.presFoot')]) if (!isPres) old.remove();
+  if (tools) {
+    $('folders').replaceChildren();
+    if (kind === '') { renderTools(); return; }
+    await renderPresentations();
+    return;
+  }
+  $('toolsGrid').hidden = true;
+  $('shelf').hidden = false;
+  renderFolders(all);
   const f = prefs.folder || '';
-  const inFolder = (r) => !f || (f === 'none' ? !folderById(r.nb.folder) : f === 'star' ? !!r.nb.star
+  const home = !f && !q;
+  // home: the notebooks in no folder, after the folders themselves
+  const inFolder = (r) => (f === 'all' ? true : !f ? !folderById(r.nb.folder) : f === 'star' ? !!r.nb.star
     : f.startsWith('tag:') ? (r.nb.tags || []).includes(f.slice(4)) : r.nb.folder === f);
-  // search: the titles, tags and the typed text inside
+  // search: the titles, tags and the typed text inside (everywhere)
   const matches = (r) => !q || (r.nb.title || '').toLowerCase().includes(q) || (r.nb.tags || []).some((t) => t.toLowerCase().includes(q))
     || (r.stub && r.stub.text.toLowerCase().includes(q))
     || r.nb.pages.some((p) => (p.texts || []).some((t) => String(t.v).toLowerCase().includes(q))
       || (p.images || []).some((im) => im.tb && im.tb.rows.some((row) => row.some((v) => String(v).toLowerCase().includes(q)))));
   const recs = all.filter((r) => (q ? true : inFolder(r)) && matches(r));
-  $('shelfTitle').textContent = q ? 'Found: ' + recs.length : !f ? 'All notebooks' : f === 'none' ? 'No folder' : f === 'star' ? 'Starred'
-    : f.startsWith('tag:') ? '#' + f.slice(4) : folderName(f);
+  const title = $('shelfTitle');
+  const inside = folderById(f);
+  title.replaceChildren(q ? 'Found: ' + recs.length : f === 'all' ? 'All notebooks' : !f ? 'Notebooks' : f === 'star' ? 'Starred'
+    : f.startsWith('tag:') ? '#' + f.slice(4) : folderName(f));
+  if (inside && !q) {
+    title.prepend(button('‹ Notebooks', () => { prefs.folder = ''; savePrefs(); renderShelf(); }, 'crumb'), el('span', { class: 'crumbSep' }, '/'));
+    const m = button('⋯', () => folderMenu(f), 'crumbMenu', { 'aria-label': 'Folder options' });
+    title.append(m);
+  }
   const sortBy = prefs.sortBy || 'updated';
   $('sortBy').value = sortBy;
   recs.sort((a, b) => (b.nb.star ? 1 : 0) - (a.nb.star ? 1 : 0) || (sortBy === 'title' ? (a.nb.title || '').localeCompare(b.nb.title || '')
     : sortBy === 'created' ? (b.nb.created || 0) - (a.nb.created || 0) : (b.nb.updated || 0) - (a.nb.updated || 0)));
   const shelf = $('shelf');
   shelf.innerHTML = '';
-  $('emptyShelf').hidden = recs.length > 0 || !!q;
+  if (home) for (const fo of folders.list.slice().sort((a, b) => a.name.localeCompare(b.name))) shelf.append(folderCard(fo, all.filter((r) => r.nb.folder === fo.id)));
+  $('emptyShelf').hidden = recs.length > 0 || !!q || (home && folders.list.length > 0);
+  $('emptyShelf').replaceChildren(inside ? 'Nothing in this folder yet. Make a notebook here with ' : 'No notebooks here yet. Make one with ', el('b', {}, 'New notebook'), '.');
   for (const r of recs) {
     const nb = r.nb;
     nb.pages.forEach(fixPage);
     shelf.append(bookCard(r));
   }
 }
+// a folder on the Notebooks page: its notebooks peek out of it
+function folderCard(fo, recs) {
+  const peek = el('div', { class: 'folderPeek' });
+  recs.slice().sort((a, b) => (b.nb.updated || 0) - (a.nb.updated || 0)).slice(0, 3).forEach((r, i) => {
+    const img = el('img', { alt: '', class: 'p' + i });
+    pageThumbnail(r.nb.pages[0], 160).then((url) => { img.src = url; }).catch(() => {});
+    peek.append(img);
+  });
+  const menu = button('⋯', (e) => { e.stopPropagation(); folderMenu(fo.id); }, 'more', { 'aria-label': 'Folder options' });
+  const card = el('div', { class: 'card folderCard', role: 'button', tabindex: '0', 'aria-label': 'Folder ' + fo.name },
+    el('div', { class: 'book folderBook' }, el('i', { class: 'folderBack' }), peek, el('i', { class: 'folderFront' })),
+    el('div', { class: 'cardTitle' }, fo.name),
+    el('div', { class: 'cardMeta' }, el('span', { class: 'meta' }, plural(recs.length, 'notebook')), menu));
+  const go = () => { prefs.folder = fo.id; savePrefs(); $('search').value = ''; renderShelf(); window.scrollTo(0, 0); };
+  card.addEventListener('click', go);
+  card.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  // a notebook dropped on it (a drag with the mouse) goes in
+  card.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/pinotes-nb')) { e.preventDefault(); card.classList.add('dropping'); } });
+  card.addEventListener('dragleave', () => card.classList.remove('dropping'));
+  card.addEventListener('drop', async (e) => {
+    card.classList.remove('dropping');
+    const id = e.dataTransfer.getData('text/pinotes-nb');
+    if (!id) return;
+    e.preventDefault();
+    const rec = (await dbAll()).find((r) => r.id === id);
+    if (!rec) return;
+    rec.nb.folder = fo.id;
+    await touchRecord(rec);
+    toast('Moved to “' + fo.name + '”');
+    renderShelf();
+  });
+  return card;
+}
 
-// the folders: all, each folder, the ones in none; + to make one; ⋯ to rename or delete
+// the side list: Notebooks (home), Starred, the folders, the tags, and All notebooks at the end
 function renderFolders(all) {
   const box = $('folders');
   box.innerHTML = '';
   const count = (fn) => all.filter(fn).length;
-  const row = (id, label, n, menu) => {
-    const b = button(el('span', { class: 'fname' }, label), () => { prefs.folder = id; savePrefs(); renderShelf(); },
-      'folder' + ((prefs.folder || '') === id ? ' chosen' : ''));
+  const row = (id, label, n, menu, cls) => {
+    const b = button(el('span', { class: 'fname' }, label), () => { prefs.folder = id; savePrefs(); $('search').value = ''; renderShelf(); },
+      'folder' + ((prefs.folder || '') === id ? ' chosen' : '') + (cls ? ' ' + cls : ''));
     b.append(el('span', { class: 'fcount' }, String(n)));
     if (menu) {
       const m = el('span', { class: 'fmenu', role: 'button', 'aria-label': 'Folder options', tabindex: '0' }, '⋯');
@@ -969,18 +1052,16 @@ function renderFolders(all) {
       b.append(m);
     }
     box.append(b);
+    return b;
   };
-  if (canNotes()) row('', 'All notebooks', all.length);
-  row('pres', '▶︎ Presentations', presLib.list ? presLib.list.filter((p) => !p.deleted && p.kind !== 'design').length : '·');
-  row('design', '✦ Designs', presLib.list ? presLib.list.filter((p) => !p.deleted && p.kind === 'design').length : '·');
-  if (!presLib.list && !presLib.loading) loadPresentations().then(() => { if (!$('libraryView').hidden) renderFolders(all); });
-  if (!canNotes()) return;
+  row('', '▤ Notebooks', count((r) => !folderById(r.nb.folder)) + folders.list.length, false, 'home');
   const starred = count((r) => r.nb.star);
   if (starred) row('star', '★ Starred', starred);
   box.append(el('div', { class: 'shead' }, 'Folders'));
-  for (const f of folders.list.slice().sort((a, b) => a.name.localeCompare(b.name))) row(f.id, f.name, count((r) => r.nb.folder === f.id), true);
-  const loose = count((r) => !folderById(r.nb.folder));
-  if (folders.list.length && loose) row('none', 'No folder', loose);
+  for (const f of folders.list.slice().sort((a, b) => a.name.localeCompare(b.name))) {
+    const b = row(f.id, f.name, count((r) => r.nb.folder === f.id), true);
+    b.prepend(el('i', { class: 'fico', 'aria-hidden': 'true' }));
+  }
   box.append(button('+ New folder', () => newFolder(), 'folder add'));
   // tags
   const tags = allTags(all);
@@ -988,12 +1069,120 @@ function renderFolders(all) {
     box.append(el('div', { class: 'shead' }, 'Tags'));
     for (const t of tags) {
       const id = 'tag:' + t;
-      const b = button(el('span', { class: 'fname' }, t), () => { prefs.folder = id; savePrefs(); renderShelf(); }, 'folder' + (prefs.folder === id ? ' chosen' : ''));
+      const b = button(el('span', { class: 'fname' }, t), () => { prefs.folder = id; savePrefs(); $('search').value = ''; renderShelf(); }, 'folder' + (prefs.folder === id ? ' chosen' : ''));
       b.prepend(el('i', { class: 'tagdot', style: { background: tagColor(t) } }));
       b.append(el('span', { class: 'fcount' }, String(count((r) => (r.nb.tags || []).includes(t)))));
       box.append(b);
     }
   }
+  box.append(el('div', { class: 'fsep' }));
+  row('all', 'All notebooks', all.length, false, 'allRow');
+}
+
+// ---- the tools: a launcher of big tiles (not a shelf of files) -----------------------------------
+const TOOL_TILES = [
+  { id: 'pres', kind: 'pres' }, { id: 'design', kind: 'design' }, { id: 'doc', kind: 'doc' }, { id: 'sheet', kind: 'sheet' },
+  { id: 'math', name: 'Math', icon: '∑', blurb: 'Solve step by step, graph, calculate, scan a problem', color: '#c2255c', href: '/math.html' },
+  { id: 'units', name: 'Converter', icon: '⇄', blurb: 'Length, weight, temperature, speed, fuel, number bases', color: '#0c8599', href: '/math.html#units' },
+  { id: 'timer', name: 'Timer', icon: '◷', blurb: 'Countdown, stopwatch and focus sessions', color: '#e67700', run: () => timerTool() },
+];
+function renderTools() {
+  const grid = $('toolsGrid');
+  $('shelf').hidden = true;
+  $('emptyShelf').hidden = true;
+  grid.hidden = false;
+  $('shelfTitle').replaceChildren('Tools');
+  const list = presLib.list;
+  if (!list && !presLib.loading) loadPresentations().then(() => { if (libKind() === '') renderTools(); });
+  const files = (k) => (list ? list.filter((p) => !p.deleted && kindOf(p) === k).length : null);
+  const make = canCreate();
+  const tiles = TOOL_TILES.filter((t) => !t.kind || make || files(t.kind)).map((t) => {
+    const K = t.kind ? FILE_KINDS[t.kind] : t;
+    const n = t.kind ? files(t.kind) : null;
+    const tile = el('button', { class: 'toolTile', type: 'button' },
+      el('span', { class: 'toolIcon', 'aria-hidden': 'true' }, K.icon),
+      el('span', { class: 'toolText' }, el('span', { class: 'toolName' }, K.name), el('span', { class: 'toolBlurb' }, K.blurb)),
+      n != null ? el('span', { class: 'toolCount', title: plural(n, K.one || 'file') }, String(n)) : null);
+    tile.style.setProperty('--tc', K.color);
+    tile.addEventListener('click', () => {
+      if (t.kind) { setSection('tools', t.kind); window.scrollTo(0, 0); }
+      else if (t.href) location.href = t.href;
+      else if (t.run) t.run();
+    });
+    return tile;
+  });
+  grid.replaceChildren(el('div', { class: 'toolsGroup' }, ...tiles.slice(0, 4)), el('div', { class: 'toolsGroup small' }, ...tiles.slice(4)));
+  if (!make) grid.append(el('p', { class: 'hint' }, 'Files others shared with you are in each tool.'));
+}
+// a small countdown and stopwatch, on top of the library
+function timerTool() {
+  const T = timerTool.s || (timerTool.s = { mode: 'timer', left: 5 * 60e3, set: 5 * 60e3, run: false, at: 0, sw: 0, laps: [] });
+  modal('Timer', (b, close) => {
+    const face = el('div', { class: 'timerFace' });
+    const laps = el('ol', { class: 'timerLaps' });
+    const tabs = choiceRow([['timer', 'Countdown'], ['sw', 'Stopwatch'], ['focus', 'Focus 25/5']], T.mode, (v) => {
+      T.mode = v; T.run = false;
+      if (v === 'focus') { T.set = T.left = 25 * 60e3; T.phase = 'work'; }
+      else if (v === 'timer') T.left = T.set = T.set || 5 * 60e3;
+      draw(); paintBtns();
+    });
+    const fmt = (ms, cs) => {
+      ms = Math.max(0, ms);
+      const h = Math.floor(ms / 3600e3), m = Math.floor(ms / 60e3) % 60, s = Math.floor(ms / 1000) % 60, c = Math.floor(ms / 10) % 100;
+      return (h ? h + ':' + String(m).padStart(2, '0') : String(m).padStart(2, '0')) + ':' + String(s).padStart(2, '0') + (cs ? '.' + String(c).padStart(2, '0') : '');
+    };
+    const elapsed = () => T.sw + (T.run ? performance.now() - T.at : 0);
+    const remaining = () => T.left - (T.run ? performance.now() - T.at : 0);
+    const presets = el('div', { class: 'row timerPresets' }, ...[1, 3, 5, 10, 15, 30, 60].map((m) => button(m < 60 ? m + ' min' : '1 h', () => { T.run = false; T.set = T.left = m * 60e3; draw(); paintBtns(); }, 'small')));
+    const startB = button('Start', () => {
+      if (T.run) { if (T.mode === 'sw') T.sw = elapsed(); else T.left = remaining(); T.run = false; }
+      else { if (T.mode !== 'sw' && T.left <= 0) T.left = T.set; T.at = performance.now(); T.run = true; ring.unlock(); }
+      paintBtns(); tick();
+    }, 'primary');
+    const resetB = button('Reset', () => { T.run = false; T.sw = 0; T.laps = []; T.left = T.set; if (T.mode === 'focus') { T.phase = 'work'; T.left = T.set = 25 * 60e3; } draw(); paintBtns(); });
+    const lapB = button('Lap', () => { T.laps.unshift(elapsed()); draw(); });
+    const paintBtns = () => {
+      startB.textContent = T.run ? 'Pause' : 'Start';
+      lapB.hidden = T.mode !== 'sw';
+      presets.hidden = T.mode !== 'timer';
+    };
+    const draw = () => {
+      if (T.mode === 'sw') face.textContent = fmt(elapsed(), true);
+      else face.textContent = fmt(Math.ceil(remaining() / 1000) * 1000);
+      face.classList.toggle('rest', T.mode === 'focus' && T.phase === 'rest');
+      laps.replaceChildren(...(T.mode === 'sw' ? T.laps.map((l, i) => el('li', {}, 'Lap ' + (T.laps.length - i) + ' · ' + fmt(l - (T.laps[i + 1] || 0), true) + ' · ' + fmt(l, true))) : []));
+      if (T.mode === 'focus') laps.replaceChildren(el('li', {}, T.phase === 'rest' ? 'A break: 5 minutes' : 'Focus: 25 minutes'));
+    };
+    // a beep when the time is up (the sound is allowed after the tap on Start)
+    const ring = {
+      ctx: null,
+      unlock() { try { this.ctx = this.ctx || new (window.AudioContext || window.webkitAudioContext)(); this.ctx.resume(); } catch (e) { /* */ } },
+      play() {
+        if (!this.ctx) return;
+        for (let i = 0; i < 3; i++) {
+          const o = this.ctx.createOscillator(), g = this.ctx.createGain(), t0 = this.ctx.currentTime + i * 0.35;
+          o.frequency.value = 880; g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.3, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.25);
+          o.connect(g).connect(this.ctx.destination); o.start(t0); o.stop(t0 + 0.3);
+        }
+      },
+    };
+    let raf = 0;
+    const tick = () => {
+      cancelAnimationFrame(raf);
+      if (!face.isConnected) return;
+      if (T.run && T.mode !== 'sw' && remaining() <= 0) {
+        T.run = false; T.left = 0; ring.play();
+        if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+        if (T.mode === 'focus') { T.phase = T.phase === 'rest' ? 'work' : 'rest'; T.left = T.set = (T.phase === 'rest' ? 5 : 25) * 60e3; toast(T.phase === 'rest' ? 'Time for a break' : 'Back to work'); }
+        else toast('Time is up');
+        paintBtns();
+      }
+      draw();
+      if (T.run) raf = requestAnimationFrame(tick);
+    };
+    b.append(tabs, face, presets, laps, buttonsRow(resetB, lapB, startB, button('Close', () => close(null))));
+    draw(); paintBtns(); tick();
+  }, 'timerBox');
 }
 const allTags = (recs) => [...new Set(recs.flatMap((r) => r.nb.tags || []))].sort((a, b) => a.localeCompare(b));
 function tagColor(t) {
@@ -1002,6 +1191,8 @@ function tagColor(t) {
   return ['#c9452f', '#e8b023', '#3d8a40', '#2f7d6b', '#2747b8', '#5a2f52', '#9141ac', '#865e3c', '#c98a86', '#56606b'][h % 10];
 }
 $('sortBy').addEventListener('change', (e) => { prefs.sortBy = e.target.value; savePrefs(); renderShelf(); });
+$('tabNotes').addEventListener('click', () => { if (prefs.section !== 'tools' && prefs.folder) { prefs.folder = ''; } setSection('notes'); });
+$('tabTools').addEventListener('click', () => setSection('tools', ''));
 
 async function tagsDialog(rec) {
   const have = new Set(rec.nb.tags || []);
@@ -1092,6 +1283,9 @@ function bookCard(r) {
   card.querySelector('.book').append(star);
   card.addEventListener('click', () => openNotebook(r.id));
   card.addEventListener('keydown', (e) => { if (e.key === 'Enter') openNotebook(r.id); });
+  // with a mouse: onto a folder (on the Notebooks page, or in the side list)
+  card.draggable = true;
+  card.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/pinotes-nb', r.id); e.dataTransfer.effectAllowed = 'move'; });
   return card;
 }
 $('search').addEventListener('input', () => renderShelf());
@@ -1117,7 +1311,7 @@ async function loadPresentations(force) {
 }
 const openPresentation = (id, extra) => {
   const p = (presLib.list || []).find((x) => x.id === id);
-  location.href = (p && p.kind === 'design' ? '/design#' : '/slides.html#') + id + (extra || '');
+  location.href = FILE_KINDS[kindOf(p)].page + id + (extra || '');
 };
 // a slide picture for the card (fetched with the key, kept for the session)
 function presThumb(p, box) {
@@ -1133,7 +1327,9 @@ function presCard(p) {
   const menu = button('⋯', (e) => { e.stopPropagation(); presMenu(p); }, 'more', { 'aria-label': 'Presentation options' });
   const pic = el('div', { class: 'book slideBook' + (p.deleted ? ' gone' : '') });
   presThumb(p, pic);
-  if (!p.thumb) pic.append(el('span', { class: 'slideBookEmpty' }, p.kind === 'design' ? '✦' : '▶︎'));
+  const pk = kindOf(p);
+  if (!p.thumb) pic.append(el('span', { class: 'slideBookEmpty', style: { color: FILE_KINDS[pk].color } }, FILE_KINDS[pk].icon));
+  if (pk === 'sheet' || pk === 'doc') pic.classList.add(pk + 'Book');
   if (p.kind === 'design' && p.size) { pic.classList.add('designBook'); pic.style.aspectRatio = p.size[0] + ' / ' + p.size[1]; if (p.size[1] > p.size[0]) pic.classList.add('tall'); }
   const shared = p.edit || p.view;
   const when = p.updated ? new Date(p.updated * (p.updated < 1e12 ? 1000 : 1)).toLocaleDateString() : '';
@@ -1149,7 +1345,7 @@ function presCard(p) {
     el('div', { class: 'cardTitle' }, p.title || 'Untitled presentation'),
     tags.length ? el('div', { class: 'roleTags' }, ...tags) : null,
     el('div', { class: 'cardMeta' },
-      el('span', { class: 'meta' }, (p.slides || 0) + (p.kind === 'design' ? (p.slides === 1 ? ' page' : ' pages') : (p.slides === 1 ? ' slide' : ' slides')) + (when ? ' · ' + when : ''), shared ? el('span', { class: 'sharedMark', title: p.edit ? 'Anyone with the link can edit' : 'Anyone with the link can look' }, p.edit ? ' · shared' : ' · shared to look') : null),
+      el('span', { class: 'meta' }, (pk === 'sheet' || pk === 'doc' ? when : (p.slides || 0) + (pk === 'design' ? (p.slides === 1 ? ' page' : ' pages') : (p.slides === 1 ? ' slide' : ' slides')) + (when ? ' · ' + when : '')), shared ? el('span', { class: 'sharedMark', title: p.edit ? 'Anyone with the link can edit' : 'Anyone with the link can look' }, p.edit ? ' · shared' : ' · shared to look') : null),
       menu));
   const go = () => { if (p.deleted) presMenu(p); else openPresentation(p.id); };
   card.addEventListener('click', go);
@@ -1159,12 +1355,14 @@ function presCard(p) {
 async function renderPresentations() {
   const shelf = $('shelf');
   const q = $('search').value.trim().toLowerCase();
-  const designs = prefs.folder === 'design';
-  const word = designs ? 'designs' : 'presentations';
-  $('shelfTitle').textContent = presLib.showDeleted ? 'Deleted ' + word : designs ? 'Designs' : 'Presentations';
+  const kind = libKind(), K = FILE_KINDS[kind];
+  const word = K.name.toLowerCase();
+  $('toolsGrid').hidden = true;
+  shelf.hidden = false;
+  $('shelfTitle').replaceChildren(button('‹ Tools', () => setSection('tools', ''), 'crumb'), el('span', { class: 'crumbSep' }, '/'), presLib.showDeleted ? 'Deleted ' + word : K.name);
   if (!presLib.list) { shelf.replaceChildren(el('p', { class: 'empty' }, 'Looking on the Pi…')); await loadPresentations(); }
-  if (prefs.folder !== 'pres' && prefs.folder !== 'design') return;
-  const all = (presLib.list || []).filter((p) => (p.kind === 'design') === designs);
+  if (libKind() !== kind) return;
+  const all = (presLib.list || []).filter((p) => kindOf(p) === kind);
   const sortBy = prefs.sortBy || 'updated';
   const recs = all.filter((p) => !!p.deleted === presLib.showDeleted && (!q || (p.title || '').toLowerCase().includes(q)))
     .sort((a, b) => (sortBy === 'title' ? (a.title || '').localeCompare(b.title || '') : sortBy === 'created' ? (b.created || 0) - (a.created || 0) : (b.updated || 0) - (a.updated || 0)));
@@ -1176,7 +1374,7 @@ async function renderPresentations() {
   const e = $('emptyShelf');
   e.hidden = recs.length > 0;
   e.replaceChildren(presLib.error ? presLib.error : presLib.showDeleted ? 'Nothing deleted.' : q ? 'Nothing has that name.' : 'No ' + word + ' yet. Make one with ',
-    ...(presLib.error || presLib.showDeleted || q ? [] : [el('b', {}, designs ? 'New design' : 'New presentation'), '.']));
+    ...(presLib.error || presLib.showDeleted || q ? [] : [el('b', {}, K.make), '.']));
   const foot = el('div', { class: 'presFoot' });
   if (gone || presLib.showDeleted) foot.append(button(presLib.showDeleted ? '‹ Back to ' + word : 'Deleted ' + word + ' (' + gone + ')', () => { presLib.showDeleted = !presLib.showDeleted; renderShelf(); }, 'flat'));
   shelf.after(foot);
@@ -1186,10 +1384,10 @@ async function presMenu(p) {
   const own = !p.role || p.role === 'owner', ed = own || p.role === 'edit';
   const items = p.deleted
     ? [button('Bring it back', () => close2('restore'), 'primary'), button('Delete forever…', () => close2('forever'), 'danger')]
-    : [button('Open', () => close2('open')), button(p.kind === 'design' ? 'Play' : 'Present', () => close2('present')),
+    : [button('Open', () => close2('open')), kindOf(p) === 'pres' || kindOf(p) === 'design' ? button(p.kind === 'design' ? 'Play' : 'Present', () => close2('present')) : null,
       own ? button('People…', () => close2('people')) : null, own ? button('Share link…', () => close2('share')) : null,
       ed ? button('Rename', () => close2('rename')) : null, canCreate() ? button(own ? 'Make a copy' : 'Save a copy as mine', () => close2('copy')) : null,
-      p.kind === 'design' ? null : button('Download as PowerPoint', () => close2('pptx')),
+      kindOf(p) === 'pres' ? button('Download as PowerPoint', () => close2('pptx')) : null,
       own ? button('Delete…', () => close2('delete'), 'danger') : null];
   let close2 = () => {};
   const r = await modal(p.title || 'Presentation', (b, close) => { close2 = close; b.append(el('div', { class: 'list' }, ...items)); });
@@ -1256,6 +1454,17 @@ async function newPresentationFromLibrary(file) {
     openPresentation(r.id);
   } catch (e) { toast(e.auth ? 'The key was refused' : 'A new presentation needs a connection to the Pi'); }
 }
+const SHEET_ACCEPT = '.xlsx,.csv,.tsv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv';
+const DOC_ACCEPT = '.docx,.txt,.md,.html,.htm,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown,text/html';
+// a new sheet or document (from a file: the page reads it when it opens)
+async function newFileFromLibrary(kind, file) {
+  try {
+    const title = file ? file.name.replace(/\.[^.]+$/, '') : kind === 'sheet' ? 'Untitled sheet' : 'Untitled document';
+    const r = await api('POST', 'api/pres', { title, kind });
+    if (file) await handoffPut(r.id, file);
+    location.href = FILE_KINDS[kind].page + r.id;
+  } catch (e) { toast(e.auth ? 'The key was refused' : 'A new ' + FILE_KINDS[kind].one + ' needs a connection to the Pi'); }
+}
 // a file picked here is handed to the presentation's page through this browser's storage
 function handoffPut(pid, file) {
   return new Promise((resolve, reject) => {
@@ -1298,8 +1507,10 @@ const NOTEBOOK_PRESETS = [
   { name: 'Calligraphy', template: 'calligraphy', paper: 'ivory', size: 'a4land', cover: CLOTHS.Oxblood },
 ];
 $('newNotebook').addEventListener('click', async () => {
-  if (prefs.folder === 'design') { newDesignFromLibrary(); return; }
-  if (prefs.folder === 'pres') { newPresentationFromLibrary(); return; }
+  const lk = libKind();
+  if (lk === 'design') { newDesignFromLibrary(); return; }
+  if (lk === 'pres') { newPresentationFromLibrary(); return; }
+  if (lk === 'sheet' || lk === 'doc') { newFileFromLibrary(lk); return; }
   let cfg = Object.assign({}, NOTEBOOK_PRESETS[1]);
   let folder = folderById(prefs.folder) ? prefs.folder : '';
   const title = el('input', { value: 'Notebook ' + new Date().toLocaleDateString(), 'aria-label': 'Title' });
@@ -1350,8 +1561,11 @@ $('newNotebook').addEventListener('click', async () => {
 });
 
 $('importBtn').addEventListener('click', async () => {
-  if (prefs.folder === 'design') { const f = await pickFiles('image/*,' + PRES_ACCEPT, false); if (f.length) newDesignFromLibrary(f[0]); return; }
-  if (prefs.folder === 'pres') { const f = await pickFiles(PRES_ACCEPT, false); if (f.length) newPresentationFromLibrary(f[0]); return; }
+  const lk = libKind();
+  if (lk === 'design') { const f = await pickFiles('image/*,' + PRES_ACCEPT, false); if (f.length) newDesignFromLibrary(f[0]); return; }
+  if (lk === 'pres') { const f = await pickFiles(PRES_ACCEPT, false); if (f.length) newPresentationFromLibrary(f[0]); return; }
+  if (lk === 'sheet') { const f = await pickFiles(SHEET_ACCEPT, false); if (f.length) newFileFromLibrary('sheet', f[0]); return; }
+  if (lk === 'doc') { const f = await pickFiles(DOC_ACCEPT, false); if (f.length) newFileFromLibrary('doc', f[0]); return; }
   const picked = await pickFiles('image/*,application/pdf,.pinotes,application/json,' + OFFICE_ACCEPT, true);
   if (!picked.length) return;
   const backups = picked.filter((f) => /\.pinotes$/i.test(f.name) || f.type === 'application/json');
@@ -2546,7 +2760,42 @@ function buildOptions() {
 }
 function toggleTextMenu() {
   panelOpen = !panelOpen;
+  if (panelOpen) keyboardAway(); else writerBack(false);
   buildToolbar();
+}
+// the text menu and the keyboard take turns: the menu opens, the keyboard goes (the chosen words stay chosen);
+// a tap in the box brings the keyboard back and the menu goes
+function writerEl() { return editing ? editing.ta : tableEdit ? tableEdit.ta : null; }
+function keyboardAway() {
+  const w = writerEl();
+  if (!w) return;
+  if (editing) { const s = editorSel(); if (s) editing.sel = s; editing.away = true; }
+  if (tableEdit) tableEdit.away = true;
+  if (document.activeElement === w) w.blur();
+  if (window.kb && kb.away) kb.away();
+  markChosenWords();
+}
+function writerBack(focus) {
+  const w = writerEl();
+  if (!w) return;
+  const was = editing ? editing.away : tableEdit.away;
+  if (editing) editing.away = false;
+  if (tableEdit) tableEdit.away = false;
+  markChosenWords();
+  if (!was) return;
+  if (focus) { w.focus(); if (editing && editing.sel) setEditorSel(editing.sel[0], editing.sel[1]); }
+  if (window.kb) kb.open();
+}
+// the chosen words while the box doesn't have the focus (it can't show them itself)
+function markChosenWords() {
+  if (!window.CSS || !CSS.highlights || typeof Highlight === 'undefined') return;
+  CSS.highlights.delete('pinChosen');
+  if (!editing || !editing.away || !editing.sel || editing.sel[1] <= editing.sel[0]) return;
+  const root = editing.ta, [a, b] = editing.sel;
+  const texts = [], tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let x = tw.nextNode(); x; x = tw.nextNode()) texts.push(x);
+  const at = (off) => { let n = 0; for (const x of texts) { if (off <= n + x.data.length) return [x, off - n]; n += x.data.length; } const l = texts[texts.length - 1]; return l ? [l, l.data.length] : [root, 0]; };
+  try { const r = document.createRange(); r.setStart(...at(a)); r.setEnd(...at(b)); CSS.highlights.set('pinChosen', new Highlight(r)); } catch (e) { /* */ }
 }
 // where the floating menu is: on top (in the middle), where it was dropped, or standing up at a side
 function menuDockClasses(o, dock) {
@@ -3357,7 +3606,7 @@ function attachInput(pv) {
     if (editing) {
       const t = editing.t;
       const inside = editing.pv === pv && x >= t.x - padOf(t) && x <= t.x + t.w + padOf(t) && y >= t.y - padOf(t) && y <= t.y + textHeight(t) + padOf(t);
-      if (inside) { editing.ta.focus(); return; }
+      if (inside) { if (editing.away) { panelOpen = false; writerBack(true); buildToolbar(); } else editing.ta.focus(); return; }
       commitText();        // a tap away finishes the box; the next tap starts a new one
       return;
     }
@@ -4634,6 +4883,12 @@ function startText(pv, x, y) {
   }
   const box = el('div', { class: 'textBox' }, ...edges, grip, ta, widthGrip);
   editing.box = box; editing.ta = ta;
+  ta.addEventListener('focus', () => {
+    if (!editing || editing.ta !== ta || !editing.away) return;
+    panelOpen = false;
+    writerBack(false);
+    buildToolbar();
+  });
   pv.div.append(box);
   renderEditor();
   placeEditing();
@@ -4803,7 +5058,7 @@ function textFormat(patch) {
   }
   renderEditor();
   placeEditing();
-  if (sel) { editing.ta.focus(); setEditorSel(sel[0], sel[1]); editing.sel = sel; }
+  if (sel) { editing.sel = sel; if (editing.away) markChosenWords(); else { editing.ta.focus(); setEditorSel(sel[0], sel[1]); } }
   return !!sel && Object.keys(runPatch).length > 0;
 }
 // the text menu on text boxes chosen with the lasso: a look for all of them (null: their own formatting goes)
@@ -4831,7 +5086,7 @@ function clearFormatting() {
     setRuns(t, pre.concat(mid.map((r) => ({ t: r.t })), post));
   } else delete t.r;
   renderEditor(); placeEditing();
-  if (sel) { editing.ta.focus(); setEditorSel(sel[0], sel[1]); editing.sel = sel; }
+  if (sel) { editing.sel = sel; if (editing.away) markChosenWords(); else { editing.ta.focus(); setEditorSel(sel[0], sel[1]); } }
 }
 document.addEventListener('selectionchange', () => {
   if (!editing) return;
@@ -4895,6 +5150,7 @@ function commitText() {
   if (!editing) return;
   const { pv, t, orig, snap, box } = editing;
   editing = null;
+  markChosenWords();
   box.remove();
   if (window.kb) kb.close(t.v);
   // trailing spaces and empty lines go
@@ -5781,12 +6037,12 @@ function accessList(access) {
   if (!list.length) box.append(el('p', { class: 'small' }, 'No presentations or designs yet.'));
   for (const p of list) {
     const cur = access[p.id] || '';
-    if (cur === 'owner') { box.append(el('div', { class: 'accessRow' }, el('span', { class: 'aname' }, (p.kind === 'design' ? '✦ ' : '▶︎ ') + (p.title || 'Untitled')), el('span', { class: 'small' }, 'theirs'))); continue; }
+    if (cur === 'owner') { box.append(el('div', { class: 'accessRow' }, el('span', { class: 'aname' }, FILE_KINDS[kindOf(p)].icon + ' ' + (p.title || 'Untitled')), el('span', { class: 'small' }, 'theirs'))); continue; }
     const s = el('select', { 'aria-label': 'Access to ' + (p.title || 'Untitled') },
       el('option', { value: '' }, '—'), el('option', { value: 'view' }, 'Can look'), el('option', { value: 'edit' }, 'Can edit'));
     s.value = cur;
     sel.set(p.id, [s, cur]);
-    box.append(el('div', { class: 'accessRow' + (cur ? ' on' : '') }, el('span', { class: 'aname' }, (p.kind === 'design' ? '✦ ' : '▶︎ ') + (p.title || 'Untitled')), s));
+    box.append(el('div', { class: 'accessRow' + (cur ? ' on' : '') }, el('span', { class: 'aname' }, FILE_KINDS[kindOf(p)].icon + ' ' + (p.title || 'Untitled')), s));
     s.addEventListener('change', () => s.parentNode.classList.toggle('on', !!s.value));
   }
   return { box, changes: () => [...sel].filter(([, [s, cur]]) => s.value !== cur).map(([pid, [s]]) => [pid, s.value || null]) };
