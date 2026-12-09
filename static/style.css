@@ -305,6 +305,7 @@ input[type=color] { padding: 2px; width: 40px; height: 32px; }
 .list button + button { border-top: 1px solid var(--border); }
 .list button:hover { background: var(--accent-soft); }
 .list button.danger { color: var(--destructive); }
+.list button.primary { color: var(--accent); font-weight: 600; }
 .list.pick { max-height: 32vh; overflow: auto; }
 .choice { font-weight: 500; padding: 6px 12px; font-size: 14px; }
 .choice.active { background: var(--accent); color: var(--accent-fg) !important; }
