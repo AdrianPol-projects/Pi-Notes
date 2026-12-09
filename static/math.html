@@ -9,9 +9,9 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=20261209f">
-<link rel="stylesheet" href="lib/math/katex.min.css?v=20261209f">
-<link rel="stylesheet" href="math.css?v=20261209f">
+<link rel="stylesheet" href="style.css?v=20261209g">
+<link rel="stylesheet" href="lib/math/katex.min.css?v=20261209g">
+<link rel="stylesheet" href="math.css?v=20261209g">
 </head>
 <body class="mathPage">
 <header class="bar mathBar">
@@ -32,11 +32,13 @@
     <div class="solveIn card2">
       <div class="inRow">
         <textarea id="problem" rows="1" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Type a problem: 2x + 3 = 7, x^2 − 5x + 6 = 0, derivative of x^2 sin(x), integrate x e^x…" aria-label="Problem"></textarea>
+        <button id="padBtn" class="icon" title="Number pad for quick typing" aria-label="Number pad" aria-pressed="false">123</button>
         <button id="scanBtn" class="icon" title="Scan a problem with the camera or a picture" aria-label="Scan a problem">📷︎</button>
         <button id="solveBtn" class="primary">Solve</button>
       </div>
       <div id="preview" class="preview" aria-live="polite"></div>
       <div id="mathKeys" class="mathKeys"></div>
+      <div id="solvePad" class="solvePad" hidden></div>
     </div>
     <div id="examples" class="examples"></div>
     <div id="answer" class="answer"></div>
@@ -83,10 +85,10 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script src="lib/math/math.min.js?v=20261209f"></script>
-<script src="lib/math/katex.min.js?v=20261209f"></script>
-<script src="math-engine.js?v=20261209f"></script>
-<script src="math-graph.js?v=20261209f"></script>
-<script src="math.js?v=20261209f"></script>
+<script src="lib/math/math.min.js?v=20261209g"></script>
+<script src="lib/math/katex.min.js?v=20261209g"></script>
+<script src="math-engine.js?v=20261209g"></script>
+<script src="math-graph.js?v=20261209g"></script>
+<script src="math.js?v=20261209g"></script>
 </body>
 </html>

@@ -30,6 +30,9 @@ works offline.
 - Saved on the device first and synced with your server whenever there is a connection.
   In *Settings → Offline notebooks* you choose which notebooks are kept whole on the device, with all their
   pictures and PDF pages, and which stay in the cloud only (to save space).
+- Updates itself: the app looks for a new version whenever it is opened or comes back to the front, and
+  moves to it at a calm moment (an open notebook opens again where it was). *Settings* shows the version
+  and has *Check for updates*.
 
 **Presentations**
 - A slide editor with themes, shapes, images, tables and rich text.
@@ -75,6 +78,9 @@ works offline.
   see its zeros, highest and lowest points and crossings.
 - Scan a written or printed problem with the camera (text recognition runs on the device).
 - A scientific calculator and a unit converter.
+- A number pad for typing problems quickly (on a tablet it stands in for the keyboard).
+- In a notebook, the ∑ button opens the calculator, solver and graphs in a window over the page that
+  can be moved and resized; *Put on page* writes the calculation or the answer onto the page.
 
 **People and sharing**
 - The main key (`NOTES_KEY`) is the admin.

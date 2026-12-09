@@ -31,9 +31,14 @@
   const loaded = {};
   function need(name) {
     const src = { nerdamer: 'lib/math/nerdamer.min.js', mathsteps: 'lib/math/mathsteps.min.js', tesseract: 'lib/math/ocr/tesseract.min.js' }[name];
-    if (!loaded[name]) loaded[name] = new Promise((res, rej) => { const s = el('script', { src: src + '?v=20261209f' }); s.onload = res; s.onerror = () => { loaded[name] = null; rej(new Error('Couldn’t load ' + name + ' (offline?)')); }; document.head.append(s); });
+    if (!loaded[name]) loaded[name] = new Promise((res, rej) => { const s = el('script', { src: src + '?v=20261209g' }); s.onload = res; s.onerror = () => { loaded[name] = null; rej(new Error('Couldn’t load ' + name + ' (offline?)')); }; document.head.append(s); });
     return loaded[name];
   }
+
+  // inside the floating calculator of a notebook: no header (the window has its own tabs)
+  let framed = false;
+  try { framed = window.parent !== window && window.parent.location.origin === location.origin; } catch (e) { framed = false; }
+  if (framed) document.body.classList.add('embed');
 
   // ---- tabs ------------------------------------------------------------------------------------------
   const TABS = ['solve', 'graph', 'calc', 'units'];
@@ -45,11 +50,11 @@
     for (const x of TABS) $(x + 'View').hidden = x !== t;
     document.body.dataset.tab = t;
     if (location.hash !== '#' + t) history.replaceState(null, '', '#' + t);
-    store.set('tab', t);
+    if (!framed) store.set('tab', t);
     if (t === 'graph') graphUI.show();
     if (t === 'calc') calcUI.show();
     if (t === 'units') unitsUI.show();
-    if (t === 'solve') setTimeout(() => $('problem').focus({ preventScroll: true }), 50);
+    if (t === 'solve' && !(framed && matchMedia('(pointer: coarse)').matches)) setTimeout(() => $('problem').focus({ preventScroll: true }), 50);
   }
   for (const b of document.querySelectorAll('.mathTabs .libTab')) b.addEventListener('click', () => showTab(b.dataset.tab));
   window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (TABS.includes(t) && t !== tab) showTab(t); });
@@ -70,6 +75,42 @@
     input.focus({ preventScroll: true });
   }
   $('mathKeys').append(...MATH_KEYS.map(([l, t]) => { const b = button(l, () => insertAt(problem, t), 'mk'); b.addEventListener('pointerdown', (e) => e.preventDefault()); return b; }));
+  // a number pad for quick typing (on a tablet it stands in for the keyboard)
+  const SOLVE_PAD = [
+    ['7', '7'], ['8', '8'], ['9', '9'], ['÷', '/'], ['(', '('], [')', ')'], ['⌫', 'back'],
+    ['4', '4'], ['5', '5'], ['6', '6'], ['×', '*'], ['x', 'x'], ['y', 'y'], ['AC', 'clear'],
+    ['1', '1'], ['2', '2'], ['3', '3'], ['−', '-'], ['x²', '^2'], ['√', 'sqrt('], ['π', 'π'],
+    ['0', '0'], ['.', '.'], ['=', ' = '], ['+', '+'], ['xʸ', '^'], ['◀', 'left'], ['▶', 'right'],
+  ];
+  function padKey(v) {
+    const a = problem.selectionStart ?? problem.value.length, b = problem.selectionEnd ?? a;
+    const put = (val, caret) => { problem.value = val; problem.setSelectionRange(caret, caret); problem.dispatchEvent(new Event('input')); problem.focus({ preventScroll: true }); };
+    if (v === 'back') { if (a !== b) put(problem.value.slice(0, a) + problem.value.slice(b), a); else if (a > 0) put(problem.value.slice(0, a - 1) + problem.value.slice(a), a - 1); return; }
+    if (v === 'clear') { put('', 0); $('answer').replaceChildren(); return; }
+    if (v === 'left') { const c = Math.max(0, a - 1); problem.setSelectionRange(c, c); problem.focus({ preventScroll: true }); return; }
+    if (v === 'right') { const c = Math.min(problem.value.length, b + 1); problem.setSelectionRange(c, c); problem.focus({ preventScroll: true }); return; }
+    insertAt(problem, v);
+  }
+  $('solvePad').append(...SOLVE_PAD.map(([l, v]) => {
+    const b = button(l, () => padKey(v), 'sk' + (/^[0-9.]$/.test(v) ? ' num' : '') + (['/', '*', '-', '+', ' = '].includes(v) ? ' op' : '') + (v === 'back' || v === 'clear' ? ' del' : ''), { 'aria-label': { back: 'Delete', clear: 'Clear', left: 'Move left', right: 'Move right' }[v] || null });
+    b.addEventListener('pointerdown', (e) => e.preventDefault());
+    return b;
+  }));
+  const touchy = matchMedia('(pointer: coarse)').matches;
+  function setPad(on) {
+    store.set('pad', on);
+    $('solvePad').hidden = !on;
+    $('padBtn').classList.toggle('on', on);
+    $('padBtn').setAttribute('aria-pressed', String(on));
+    // with the pad on, a tap in the box doesn't bring up the keyboard
+    if (touchy) {
+      if (on) problem.setAttribute('inputmode', 'none'); else problem.removeAttribute('inputmode');
+      if (document.activeElement === problem) { problem.blur(); problem.focus({ preventScroll: true }); }
+    }
+  }
+  $('padBtn').addEventListener('pointerdown', (e) => e.preventDefault());
+  $('padBtn').addEventListener('click', () => setPad($('solvePad').hidden));
+  setPad(!!store.get('pad', false));
   $('examples').append(el('span', { class: 'small' }, 'Examples:'), ...EXAMPLES.map((x) => button(x, () => { problem.value = x; grow(); preview(); runSolve(); }, 'chip')));
   function grow() { problem.style.height = 'auto'; problem.style.height = Math.min(160, problem.scrollHeight) + 'px'; }
   let pvT = 0;
@@ -110,7 +151,9 @@
     renderAnswer(r, q);
     addHistory(q);
   }
+  let lastAnswer = null;
   function renderAnswer(r, q) {
+    lastAnswer = r && r.results && r.results.length ? { q, r } : null;
     const box = $('answer');
     box.replaceChildren();
     if (!r) return;
@@ -423,19 +466,31 @@
       const input = $('calcIn');
       // on a phone or tablet the keys below are the keyboard
       if (!matchMedia('(pointer: coarse)').matches) input.removeAttribute('inputmode');
-      const K2 = [
-        ['deg', 'rad'], ['inv', 'inv'], ['sin', 'sin('], ['cos', 'cos('], ['tan', 'tan('], ['ln', 'ln('], ['log', 'log('],
-        ['√', 'sqrt('], ['x²', '^2'], ['xʸ', '^'], ['π', 'π'], ['e', 'e'], ['n!', '!'], ['1/x', '1/('],
-        ['(', '('], [')', ')'], ['%', '%'], ['ans', 'ans'], ['AC', 'clear'], ['⌫', 'back'], ['÷', '/'],
-        ['7', '7'], ['8', '8'], ['9', '9'], ['×', '*'], ['4', '4'], ['5', '5'], ['6', '6'], ['−', '-'],
-        ['1', '1'], ['2', '2'], ['3', '3'], ['+', '+'], ['0', '0'], ['.', '.'], ['⇄', 'frac'], ['=', 'eq'],
+      // two fixed blocks, the same on every screen: the functions (5 across) and a number pad (4 across)
+      const SCI = [
+        ['deg', 'rad'], ['inv', 'inv'], ['sin', 'sin('], ['cos', 'cos('], ['tan', 'tan('],
+        ['ln', 'ln('], ['log', 'log('], ['√', 'sqrt('], ['x²', '^2'], ['xʸ', '^'],
+        ['(', '('], [')', ')'], ['π', 'π'], ['e', 'e'], ['n!', '!'],
+        ['1/x', '1/('], ['|x|', 'abs('], ['×10ˣ', '*10^'], ['ans', 'ans'], ['a/b', 'frac'],
+      ];
+      const PAD = [
+        ['AC', 'clear'], ['⌫', 'back'], ['%', '%'], ['÷', '/'],
+        ['7', '7'], ['8', '8'], ['9', '9'], ['×', '*'],
+        ['4', '4'], ['5', '5'], ['6', '6'], ['−', '-'],
+        ['1', '1'], ['2', '2'], ['3', '3'], ['+', '+'],
+        ['0', '0'], ['.', '.'], ['=', 'eq'],
       ];
       const keys = $('calcKeys');
-      for (const [l, v] of K2) {
-        const b = button(l, () => this.key(v), 'ck' + (/^[0-9.]$/.test(v) ? ' num' : '') + (['/', '*', '-', '+'].includes(v) ? ' op' : '') + (v === 'eq' ? ' eq' : '') + (v === 'clear' || v === 'back' ? ' del' : '') + (v === 'rad' || v === 'inv' ? ' mode' : ''), { 'data-v': v });
-        b.addEventListener('pointerdown', (e) => e.preventDefault());
-        keys.append(b);
-      }
+      const block = (list, cls) => {
+        const g = el('div', { class: cls });
+        for (const [l, v] of list) {
+          const b = button(l, () => this.key(v), 'ck' + (/^[0-9.]$/.test(v) ? ' num' : '') + (['/', '*', '-', '+'].includes(v) ? ' op' : '') + (v === 'eq' ? ' eq' : '') + (v === 'clear' || v === 'back' ? ' del' : '') + (v === 'rad' || v === 'inv' ? ' mode' : '') + (v === '0' ? ' zero' : ''), { 'data-v': v, 'aria-label': { back: 'Delete', clear: 'Clear', eq: 'Equals', frac: 'Fraction or decimal', rad: 'Degrees or radians', inv: 'Inverse functions' }[v] || null });
+          b.addEventListener('pointerdown', (e) => e.preventDefault());
+          g.append(b);
+        }
+        return g;
+      };
+      keys.append(block(SCI, 'sciKeys'), block(PAD, 'padKeys'));
       input.addEventListener('input', () => this.live());
       input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); this.key('eq'); } else if (e.key === 'Escape') this.key('clear'); });
       this.paintModes();
@@ -464,7 +519,7 @@
       const input = $('calcIn');
       if (v === 'rad') { this.deg = !this.deg; store.set('deg', this.deg); this.paintModes(); this.live(); return; }
       if (v === 'inv') { this.inv = !this.inv; this.paintModes(); return; }
-      if (v === 'frac') { this.fracMode = !this.fracMode; this.live(); this.paintTape(); return; }
+      if (v === 'frac') { this.fracMode = !this.fracMode; this.paintModes(); this.live(); this.paintTape(); return; }
       if (v === 'clear') { input.value = ''; this.live(); return; }
       if (v === 'back') { const a = input.selectionStart ?? input.value.length; if (a > 0) { input.value = input.value.slice(0, a - 1) + input.value.slice(input.selectionEnd ?? a); input.setSelectionRange(a - 1, a - 1); } this.live(); return; }
       if (v === 'eq') {
@@ -494,6 +549,7 @@
       const k = $('calcKeys');
       const d = k.querySelector('[data-v="rad"]'); if (d) d.textContent = this.deg ? 'deg' : 'rad';
       const i = k.querySelector('[data-v="inv"]'); if (i) i.classList.toggle('on', this.inv);
+      const f = k.querySelector('[data-v="frac"]'); if (f) f.classList.toggle('on', this.fracMode);
       const map = { 'sin(': ['sin', 'sin⁻¹'], 'cos(': ['cos', 'cos⁻¹'], 'tan(': ['tan', 'tan⁻¹'], 'ln(': ['ln', 'eˣ'], 'log(': ['log', '10ˣ'], 'sqrt(': ['√', '∛'] };
       for (const [v, [a, b]] of Object.entries(map)) { const x = k.querySelector('[data-v="' + v + '"]'); if (x) x.textContent = this.inv ? b : a; }
       $('calcMode').textContent = this.deg ? 'DEG' : 'RAD';
@@ -616,5 +672,32 @@
   showTab(TABS.includes(first) ? first : store.get('tab', 'solve'));
   // the bigger libraries, while nothing else is going on
   (window.requestIdleCallback || ((f) => setTimeout(f, 1500)))(() => { need('nerdamer').catch(() => {}); need('mathsteps').catch(() => {}); });
-  window.mathUI = { runSolve, graphUI, calcUI, unitsUI, ocrToMath };
+  // LaTeX as plain text for a page: \frac{1}{2} → 1/2, x_{1} → x₁, \sqrt{2} → √(2)
+  function texPlain(t) {
+    let s = String(t || '');
+    const SUB = { 0: '₀', 1: '₁', 2: '₂', 3: '₃', 4: '₄', 5: '₅', 6: '₆', 7: '₇', 8: '₈', 9: '₉' };
+    for (let i = 0; i < 6; i++) s = s.replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, (m, a, b) => (/^[\w.]+$/.test(a) ? a : '(' + a + ')') + '/' + (/^[\w.]+$/.test(b) ? b : '(' + b + ')')).replace(/\\sqrt\{([^{}]*)\}/g, '√($1)').replace(/\\text\{([^{}]*)\}/g, '$1');
+    s = s.replace(/_\{(\d+)\}/g, (m, d) => d.replace(/\d/g, (c) => SUB[c])).replace(/\^\{([^{}]*)\}/g, '^($1)').replace(/\^\(([\w.]+)\)/g, '^$1')
+      .replace(/\\left|\\right/g, '').replace(/\\quad|\\qquad|\\,|\\;|\\ /g, ' ').replace(/\\cdot|\\times/g, '·').replace(/\\le/g, '≤').replace(/\\ge/g, '≥').replace(/\\ne/g, '≠')
+      .replace(/\\pi/g, 'π').replace(/\\theta/g, 'θ').replace(/\\infty/g, '∞').replace(/\\in/g, '∈').replace(/\\cup/g, '∪').replace(/\\pm/g, '±').replace(/\\(\w+)/g, '$1').replace(/[{}]/g, '').replace(/\s+/g, ' ');
+    return s.trim();
+  }
+  // what a notebook puts on its page from here: the calculation or the problem with its answer
+  function forPage() {
+    if (tab === 'calc') {
+      const s = $('calcIn').value.trim();
+      if (!s) return '';
+      const tape = store.get('tape', []), last = tape[tape.length - 1];
+      if (last && s === (typeof last[1] === 'number' ? MathEngine.fmtNum(last[1], 12) : String(last[1]))) return last[0] + ' = ' + (typeof last[1] === 'number' ? calcUI.show2(last[1]) : last[1]);
+      const out = $('calcOut').textContent.trim();
+      return out && !$('calcOut').classList.contains('bad') ? s + ' ' + out : s;
+    }
+    if (tab === 'solve') {
+      if (!lastAnswer) return problem.value.trim();
+      const lines = lastAnswer.r.results.map((x) => (x.label ? x.label + ': ' : '') + (x.text || texPlain(x.tex)) + (x.approx && !x.text ? '  (≈ ' + x.approx + ')' : ''));
+      return [lastAnswer.q].concat(lines).join('\n');
+    }
+    return '';
+  }
+  window.mathUI = { runSolve, graphUI, calcUI, unitsUI, ocrToMath, showTab, forPage, tab: () => tab };
 })();

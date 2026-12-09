@@ -26,6 +26,15 @@ code { background: var(--hover); padding: 1px 5px; border-radius: 5px; font-size
 .preview { min-height: 30px; padding: 8px 4px 0; font-size: 19px; overflow-x: auto; overflow-y: hidden; color: var(--fg); }
 .mathKeys { display: flex; flex-wrap: wrap; gap: 5px; padding-top: 8px; }
 .mathKeys .mk { min-height: 34px; min-width: 44px; padding: 4px 10px; border-radius: 9px; font-weight: 500; font-size: 15px; background: var(--hover); }
+#padBtn { width: 46px; height: 46px; border-radius: 14px; background: var(--hover); font-size: 14px; font-weight: 700; letter-spacing: .02em; }
+#padBtn.on { background: var(--accent); color: var(--accent-fg); }
+.solvePad { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; padding-top: 10px; }
+.solvePad[hidden] { display: none; }
+.sk { min-height: 0; height: clamp(40px, 6vh, 52px); padding: 0; border-radius: 12px; font-size: 17px; font-weight: 500; background: var(--hover); white-space: nowrap; overflow: hidden; }
+.sk.num { background: var(--surface); box-shadow: 0 0 0 1px var(--border); font-size: 21px; }
+.sk.op { background: var(--accent-soft); color: var(--accent); font-size: 21px; }
+.sk.del { color: var(--destructive); }
+@media (max-width: 400px) { .solvePad { gap: 4px; } .sk { font-size: 15px; border-radius: 10px; } }
 .examples { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 14px; }
 .working { color: var(--dim); }
 .ansHead .ansTitle { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; color: var(--dim); }
@@ -123,15 +132,30 @@ body[data-tab="graph"] main { padding: 0; }
 .calcOut { display: flex; justify-content: space-between; align-items: baseline; padding: 0 12px 10px; font-size: 22px; color: var(--dim); min-height: 40px; font-variant-numeric: tabular-nums; }
 .calcOut .bad, #calcOut.bad { color: var(--destructive); font-size: 15px; }
 .calcMode { font-size: 12px; font-weight: 700; letter-spacing: .08em; }
-.calcKeys { display: grid; grid-template-columns: repeat(7, 1fr); gap: 7px; }
-.ck { min-height: 50px; padding: 0; border-radius: 14px; font-size: 17px; font-weight: 500; }
-.ck.num { background: var(--surface); box-shadow: 0 0 0 1px var(--border); font-size: 21px; }
-.ck.op { background: var(--accent-soft); color: var(--accent); font-size: 22px; }
-.ck.eq { background: var(--accent); color: var(--accent-fg); font-size: 22px; }
+.calcKeys { display: flex; flex-direction: column; gap: 10px; }
+.sciKeys, .padKeys { display: grid; gap: 7px; }
+.sciKeys { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.padKeys { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ck { min-height: 0; height: clamp(42px, 6.2vh, 56px); padding: 0; border-radius: 14px; font-size: 17px; font-weight: 500; white-space: nowrap; overflow: hidden; }
+.padKeys .ck { height: clamp(48px, 7vh, 62px); font-size: 22px; }
+.ck.zero { grid-column: span 2; }
+.ck.num { background: var(--surface); box-shadow: 0 0 0 1px var(--border); font-size: 23px; }
+.ck.op { background: var(--accent-soft); color: var(--accent); font-size: 24px; }
+.ck.eq { background: var(--accent); color: var(--accent-fg); font-size: 24px; }
 .ck.del { color: var(--destructive); }
 .ck.mode { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; }
 .ck.on { background: var(--accent); color: var(--accent-fg); }
-@media (max-width: 520px) { .calcKeys { grid-template-columns: repeat(7, 1fr); gap: 5px; } .ck { min-height: 46px; font-size: 15px; border-radius: 11px; } .ck.num { font-size: 19px; } }
+@media (max-width: 400px) { .sciKeys, .padKeys { gap: 5px; } .ck { font-size: 15px; border-radius: 11px; } }
+/* a phone: everything on one screen */
+@media (max-width: 520px) {
+  .calcBox { padding: 10px; margin-top: 8px; }
+  .tape { max-height: 58px; }
+  .calcIn { font-size: 26px; padding: 6px 10px; margin-top: 4px; }
+  .calcOut { font-size: 18px; min-height: 30px; padding-bottom: 6px; }
+  .calcKeys { gap: 7px; }
+  .ck { height: clamp(36px, 5.2vh, 50px); }
+  .padKeys .ck { height: clamp(42px, 6.2vh, 56px); }
+}
 
 /* converter */
 .unitCats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
@@ -144,3 +168,18 @@ body[data-tab="graph"] main { padding: 0; }
 .swap { background: var(--hover); border-radius: 50%; }
 .mono { font-family: ui-monospace, Menlo, monospace; }
 .utable { margin-top: 6px; }
+
+/* inside a notebook's floating calculator */
+body.embed { background: var(--surface); }
+body.embed .mathBar { display: none; }
+body.embed main { padding: 0 10px 14px; }
+body.embed .card2 { margin-top: 10px; padding: 12px; border-radius: 14px; }
+body.embed .solveIn { top: 0; }
+body.embed .calcView { max-width: none; }
+body.embed .calcBox { margin-top: 10px; }
+body.embed .tape { max-height: 110px; }
+body.embed .calcIn { font-size: 26px; }
+body.embed .graphView { height: 100vh; height: 100dvh; }
+body.embed .exprPanel { width: auto; }
+@media (max-width: 720px) { body.embed .exprPanel { height: 40%; } }
+body.embed .examples { display: none; }

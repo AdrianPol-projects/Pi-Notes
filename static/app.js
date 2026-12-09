@@ -58,7 +58,7 @@ const SHAPES = { line: '╱ Line', arrow: '→ Arrow', rect: '▭ Box', ellipse:
 
 // ---- Rnote's stroke engine (rnote-compose, GPL-3.0-or-later, by The Rnote Authors), built for the
 // browser as WebAssembly (ink/, see ../ink): the pens build and draw strokes the way Rnote does.
-const INK_VERSION = '20261209f';
+const INK_VERSION = '20261209g';
 let ink = null;
 const inkReady = import('./ink/pinotes_ink.js?v=' + INK_VERSION).then(async (m) => {
   await m.default({ module_or_path: 'ink/pinotes_ink_bg.wasm?v=' + INK_VERSION });
@@ -1684,6 +1684,8 @@ async function settings() {
       getKey() && canNotes() ? button('Offline notebooks…', () => close('offline')) : null),
     el('p', { class: 'small' }, 'Linked to the Pi: ' + (getKey() ? 'yes' : 'no') + '. Last sync: ' + (sync.lastOk ? new Date(sync.lastOk).toLocaleString() : 'not yet') + '. ' + used),
     el('p', { class: 'small' }, 'Add Pi Notes to the Home Screen (Safari: Share › Add to Home Screen): it opens like an app, works offline, and the iPad keeps its notes.'),
+    el('div', { class: 'versionRow' }, el('span', {}, 'Version ', el('b', {}, versionLabel(APP_VERSION)), upd.ready ? el('span', { class: 'small' }, ' · a newer one is ready') : null),
+      button(upd.ready ? 'Update now' : 'Check for updates', () => close('update'))),
     el('div', { class: 'list' }, button(getKey() ? 'Sign in with another key' : 'Enter the key', () => close('key')), getKey() ? button('Sign out on this device', () => close('forget'), 'danger') : null),
     buttonsRow(button('Done', () => close('ok'), 'primary'))));
   prefs.fingerDraw = finger.checked; savePrefs();
@@ -1694,6 +1696,7 @@ async function settings() {
   if (r === 'offline') await offlineDialog();
   if (r === 'people') await peopleDialog();
   if (r === 'forget') await signOut();
+  if (r === 'update') await updateNow();
 }
 // palm protection: how, which hand, where the wrist is; or measured (write in the box, resting your hand)
 async function palmDialog() {
@@ -2418,10 +2421,12 @@ async function openNotebook(id) {
   buildToolbar();
   buildPages();
   updateUndoButtons();
+  if (prefs.floatCalc) toggleFloatCalc(true);
 }
 
 function closeEditor(deleted) {
   setTimeout(askInbox, 500);
+  if (upd.ready) setTimeout(applyUpdate, 400);
   commitText();
   flushSave();
   clearSelection();
@@ -2969,6 +2974,7 @@ const MENUS = {
     ['Draw with a finger too', () => { prefs.fingerDraw = !fingerMayDraw(); savePrefs(); }, '', false, '', !!fingerMayDraw()],
     ['Palm protection…', () => palmDialog()],
     ['Focus mode (the page only)', () => setFocus(true), 'F'],
+    ['Calculator and solver (floating)', () => toggleFloatCalc(), '', false, '', !!(floatCalc.el && !floatCalc.el.hidden)],
     ['Show the floating menu', () => { panelOpen = !panelOpen; buildToolbar(); }, '', false, '', panelOpen],
     ['Floating menu back on top', () => { prefs.menuDock = 'top'; delete prefs.menuAt; savePrefs(); placeOptions(); }, '', !prefs.menuDock || prefs.menuDock === 'top'],
   ],
@@ -3014,6 +3020,100 @@ function closeMenu() {
   for (const x of document.querySelectorAll('.menubar button')) x.classList.remove('open');
 }
 document.addEventListener('click', (e) => { if (!$('menuPop').hidden && !$('menuPop').contains(e.target)) closeMenu(); });
+
+// ---- a calculator and solver floating over the notebook (the Math page in a window) -------------
+
+const floatCalc = { el: null, frame: null, tab: 'calc' };
+function toggleFloatCalc(on) {
+  if (on === undefined) on = !floatCalc.el || floatCalc.el.hidden;
+  prefs.floatCalc = on; savePrefs();
+  $('calcToggle').classList.toggle('on', on);
+  $('calcToggle').setAttribute('aria-pressed', String(on));
+  if (!on) { if (floatCalc.el) floatCalc.el.hidden = true; return; }
+  if (!floatCalc.el) buildFloatCalc();
+  floatCalc.el.hidden = false;
+  placeFloatCalc();
+}
+function buildFloatCalc() {
+  const box = prefs.floatCalcBox || {};
+  floatCalc.tab = ['calc', 'solve', 'graph'].includes(box.tab) ? box.tab : 'calc';
+  const tabs = el('div', { class: 'fcTabs', role: 'tablist' });
+  const putBtn = button('Put on page', () => floatCalcToPage(), 'fcPut', { title: 'Write the calculation or the answer on the page' });
+  const paintTabs = () => {
+    for (const b of tabs.children) b.classList.toggle('on', b.dataset.tab === floatCalc.tab);
+    putBtn.hidden = floatCalc.tab === 'graph';
+  };
+  for (const [t, name] of [['calc', 'Calculator'], ['solve', 'Solve'], ['graph', 'Graph']]) {
+    tabs.append(button(name, () => {
+      floatCalc.tab = t; paintTabs(); saveFloatCalc();
+      try { floatCalc.frame.contentWindow.mathUI.showTab(t); } catch (e) { floatCalc.frame.src = 'math.html#' + t; }
+    }, 'fcTab', { 'data-tab': t, role: 'tab' }));
+  }
+  const head = el('div', { class: 'fcHead' }, el('span', { class: 'fcGrip', 'aria-hidden': 'true' }, '⠿'), tabs, el('span', { class: 'grow' }), putBtn,
+    button('×', () => toggleFloatCalc(false), 'icon fcClose', { title: 'Close', 'aria-label': 'Close the calculator' }));
+  const frame = el('iframe', { class: 'fcFrame', src: 'math.html#' + floatCalc.tab, title: 'Calculator and solver' });
+  const grip = el('div', { class: 'fcSize', title: 'Drag to resize', 'aria-hidden': 'true' });
+  const win = el('div', { class: 'floatCalc', id: 'floatCalc', role: 'dialog', 'aria-label': 'Calculator and solver' }, head, frame, grip);
+  $('editorView').append(win);
+  floatCalc.el = win; floatCalc.frame = frame;
+  paintTabs();
+  // drag by the title bar, resize by the corner (a finger or the Pencil; the page under it is left alone)
+  const drag = (handle, move) => handle.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    e.preventDefault(); e.stopPropagation();
+    const r = win.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY;
+    win.classList.add('moving');
+    handle.setPointerCapture(e.pointerId);
+    const mv = (ev) => { move(r, ev.clientX - x0, ev.clientY - y0); };
+    const up = () => { win.classList.remove('moving'); handle.removeEventListener('pointermove', mv); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up); placeFloatCalc(); saveFloatCalc(); };
+    handle.addEventListener('pointermove', mv); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
+  });
+  drag(head, (r, dx, dy) => { win.style.left = (r.left + dx) + 'px'; win.style.top = (r.top + dy) + 'px'; });
+  drag(grip, (r, dx, dy) => { win.style.width = Math.max(300, r.width + dx) + 'px'; win.style.height = Math.max(340, r.height + dy) + 'px'; });
+  const b = prefs.floatCalcBox;
+  const W0 = Math.min(400, window.innerWidth - 24), H0 = Math.min(640, window.innerHeight - 140);
+  win.style.width = (b && b.w || W0) + 'px'; win.style.height = (b && b.h || H0) + 'px';
+  win.style.left = (b && b.x != null ? b.x : window.innerWidth - W0 - 16) + 'px';
+  win.style.top = (b && b.y != null ? b.y : 120) + 'px';
+}
+// kept on the screen (after turning the iPad too)
+function placeFloatCalc() {
+  const win = floatCalc.el;
+  if (!win || win.hidden) return;
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const w = Math.min(parseFloat(win.style.width) || 400, vw - 8), h = Math.min(parseFloat(win.style.height) || 600, vh - 8);
+  win.style.width = w + 'px'; win.style.height = h + 'px';
+  win.style.left = Math.max(4, Math.min(vw - w - 4, parseFloat(win.style.left) || 0)) + 'px';
+  win.style.top = Math.max(4, Math.min(vh - h - 4, parseFloat(win.style.top) || 0)) + 'px';
+}
+function saveFloatCalc() {
+  const win = floatCalc.el;
+  prefs.floatCalcBox = { x: parseFloat(win.style.left), y: parseFloat(win.style.top), w: parseFloat(win.style.width), h: parseFloat(win.style.height), tab: floatCalc.tab };
+  savePrefs();
+}
+function floatCalcToPage() {
+  if (!current) return;
+  let text = '';
+  try { text = floatCalc.frame.contentWindow.mathUI.forPage(); } catch (e) { text = ''; }
+  if (!text) { toast(floatCalc.tab === 'solve' ? 'Solve a problem first' : 'Calculate something first'); return; }
+  // under what is already there, not on top of it
+  const pv = pageViews[visibleIndex()], r = pv.div.getBoundingClientRect(), box = $('pages').getBoundingClientRect();
+  const lineH = (t) => (t.s || 24) * 1.45;
+  const tall = (t) => String(t.v || '').split('\n').length * lineH(t) + 8;
+  const me = { x: 200, w: 560, s: 24, v: text };
+  let y = Math.max(40, Math.min(ph(pv.page) - 200, ((box.top + box.height / 3) - r.top) / r.height * ph(pv.page)));
+  for (let moved = true, n = 0; moved && n < 200; n++) {
+    moved = false;
+    for (const t of pv.page.texts) {
+      const tw = t.w || 560;
+      if (t.x < me.x + me.w && t.x + tw > me.x && t.y < y + tall(me) && t.y + tall(t) > y) { y = t.y + tall(t) + 12; moved = true; }
+    }
+  }
+  insertText({ v: text, s: 24, f: 'sans', y: Math.min(y, ph(pv.page) - tall(me)) });
+  toast('Put on the page');
+}
+$('calcToggle').addEventListener('click', () => toggleFloatCalc());
+window.addEventListener('resize', () => placeFloatCalc());
 
 // ---- read only, focus -------------------------------------------------------------------------
 
@@ -3323,8 +3423,14 @@ function back() {
   // iOS can still be putting the size back for a moment
   requestAnimationFrame(() => { if (current && p.clientWidth === v.w && p.clientHeight === v.h && (p.scrollLeft !== v.left || p.scrollTop !== v.top)) putView(v); });
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { leaving(); away.hidden = true; } else back(); });
-window.addEventListener('blur', leaving);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    // out of focus for a while before (Split View, the calculator): the spot is the one now
+    if (current && away.until === Infinity && !away.pending && performance.now() - away.at > 1000) away.view = pagesView();
+    leaving(); away.hidden = true;
+  } else back();
+});
+window.addEventListener('blur', () => { if (document.activeElement && document.activeElement.tagName === 'IFRAME') return; leaving(); });
 window.addEventListener('focus', () => { if (document.visibilityState === 'visible') back(); });
 $('pages').addEventListener('scroll', () => scheduleWindows(), { passive: true });
 function scheduleWindows() { if (!winFrame) winFrame = requestAnimationFrame(() => { winFrame = 0; updateWindows(); }); }
@@ -6240,8 +6346,61 @@ async function membersDialog(p) {
 
 // ---- start -----------------------------------------------------------------------------------------
 
+// ---- updates -----------------------------------------------------------------------------------------
+// An app on the Home Screen stays open for days and iOS seldom looks for a new version by itself. So it
+// asks the Pi whenever it comes back to the front (and every 20 minutes while open), and moves to a new
+// version at a calm moment: just after coming back, in the library, or while it is in the background.
+// Everything is saved first, and an open notebook opens again where it was.
+const APP_VERSION = INK_VERSION;
+const versionLabel = (v) => { const m = /^(\d{4})(\d{2})(\d{2})([a-z]*)$/.exec(v); return m ? m[1] + '.' + m[2] + '.' + m[3] + m[4] : v; };
+const upd = { reg: null, ready: false, force: false, checked: 0, shownAt: performance.now(), timer: 0, hadController: false };
+function checkForUpdate(force) {
+  if (!upd.reg || upd.ready) return Promise.resolve(false);
+  if (!force && Date.now() - upd.checked < 60e3) return Promise.resolve(false);
+  upd.checked = Date.now();
+  return upd.reg.update().then(() => !!(upd.reg.installing || upd.reg.waiting)).catch(() => false);
+}
+function calmForUpdate() {
+  if (upd.force || document.visibilityState === 'hidden') return true;
+  if (writingNow() || editing || tableEdit || document.querySelector('.modalBack') || inbox.open) return false;
+  if (!current) return true;
+  // in a notebook: only just after coming back (afterwards, it waits for the library or the background)
+  return performance.now() - upd.shownAt < 20e3;
+}
+async function applyUpdate() {
+  clearTimeout(upd.timer); upd.timer = 0;
+  if (!upd.ready) return;
+  if (!calmForUpdate()) { upd.timer = setTimeout(applyUpdate, 3000); return; }
+  try {
+    commitText(); await flushSave();
+    const resume = { from: APP_VERSION };
+    if (current) { resume.id = current.id; resume.view = pagesView(); }
+    sessionStorage.setItem('pinotes.resume', JSON.stringify(resume));
+  } catch (e) { /* it opens the library instead */ }
+  location.reload();
+}
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  upd.hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => { upd.reg = r; }).catch(() => {});
+  // the new version took over (sw.js skips waiting): the page still runs the old code until it reloads
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!upd.hadController) { upd.hadController = true; return; }
+    upd.ready = true; applyUpdate();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') { upd.shownAt = performance.now(); checkForUpdate(); } else if (upd.ready) applyUpdate();
+  });
+  setInterval(() => { if (document.visibilityState === 'visible') checkForUpdate(); }, 20 * 60e3);
+}
+// Settings › Check for updates
+async function updateNow() {
+  if (!upd.reg) { toast('Updates need the app to be opened from the Pi once'); return; }
+  if (upd.ready) { upd.force = true; applyUpdate(); return; }
+  toast('Looking for a new version…');
+  const found = await checkForUpdate(true);
+  if (!found) { toast('This is the newest version (' + versionLabel(APP_VERSION) + ')'); return; }
+  upd.force = true;
+  toast('Getting the new version…', 8000);
 }
 
 if (document.fonts) {
@@ -6256,6 +6415,16 @@ if (document.fonts) {
   const recs = await dbAll().catch(() => []);
   if (!getKey() && !recs.length) show('keyView');
   else openLibrary();
+  // just updated: back in the notebook that was open, where it was
+  let resume = null;
+  try { resume = JSON.parse(sessionStorage.getItem('pinotes.resume') || 'null'); sessionStorage.removeItem('pinotes.resume'); } catch (e) { resume = null; }
+  if (resume) {
+    if (resume.id && recs.some((r) => r.id === resume.id)) {
+      await openNotebook(resume.id);
+      if (current && resume.view) requestAnimationFrame(() => { if (current) putView(resume.view); });
+    }
+    if (resume.from !== APP_VERSION) toast('Updated to version ' + versionLabel(APP_VERSION));
+  }
   window.addEventListener('focus', () => setTimeout(askInbox, 300));
   if (getKey()) { scheduleSync(200); refreshMe(); } else sync.setState('nokey', 'Not linked to the Pi');
 })();
