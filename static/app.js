@@ -58,7 +58,7 @@ const SHAPES = { line: '╱ Line', arrow: '→ Arrow', rect: '▭ Box', ellipse:
 
 // ---- Rnote's stroke engine (rnote-compose, GPL-3.0-or-later, by The Rnote Authors), built for the
 // browser as WebAssembly (ink/, see ../ink): the pens build and draw strokes the way Rnote does.
-const INK_VERSION = '20261209a';
+const INK_VERSION = '20261209b';
 let ink = null;
 const inkReady = import('./ink/pinotes_ink.js?v=' + INK_VERSION).then(async (m) => {
   await m.default({ module_or_path: 'ink/pinotes_ink_bg.wasm?v=' + INK_VERSION });
@@ -2820,8 +2820,18 @@ $('pages').addEventListener('pointermove', (e) => {
   });
 }, true);
 const pinchEnd = (e) => { palmPointers.delete(e.pointerId); pinch.pts.delete(e.pointerId); pinch.down.delete(e.pointerId); if (pinch.pts.size < 2) pinch.on = false; if (!pinch.pts.size) pinch.manualPan = false; };
-$('pages').addEventListener('pointerup', pinchEnd, true);
-$('pages').addEventListener('pointercancel', pinchEnd, true);
+document.addEventListener('pointerup', pinchEnd, true);
+document.addEventListener('pointercancel', pinchEnd, true);
+// no finger left on the screen: nothing of the last gesture stays (a lost lift would block scrolling)
+const touchesGone = (e) => {
+  if (e.touches.length) return;
+  pinch.pts.clear(); pinch.down.clear(); palmPointers.clear(); pinch.on = false; pinch.manualPan = false;
+  // a finger stroke whose lift got lost: it ends where it was (after the lift's own events had their turn)
+  const a = activePointer;
+  if (a && a.touch) setTimeout(() => { if (activePointer === a) { activePointer = null; try { end(a, false, null); } catch (err) { /* */ } } }, 60);
+};
+document.addEventListener('touchend', touchesGone, true);
+document.addEventListener('touchcancel', touchesGone, true);
 // Safari's own pinch (it would zoom the whole app)
 for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
 // a trackpad pinch or ⌘ + wheel: the pages
@@ -3202,15 +3212,16 @@ let activePointer = null;
 // lands where the hand lies next to the Pencil (from the hand and wrist chosen, or measured: Calibrate).
 // 'strict': while the Pencil is in use one finger does nothing; two fingers scroll and zoom.
 prefs.palm = Object.assign({ mode: 'on', hand: 'right', wrist: 'below', zone: null }, prefs.palm);
-const pen = { down: false, x: 0, y: 0, t: -1e9 };       // the Pencil: where it was last (touching or hovering), when
+const pen = { down: false, x: 0, y: 0, t: -1e9, td: -1e9 };   // t: any news (hovering too), td: touching the screen       // the Pencil: where it was last (touching or hovering), when
 const palmPointers = new Map();     // id: { soft (only where the hand lies), t, x, y }
 function notePen(e) {
   if (e.pointerType !== 'pen') {
     // a tap on the bars or a menu: the hand has left the page, so a touch there next is a finger
-    if (e.type === 'pointerdown' && !pen.down && !(e.target.closest && e.target.closest('#pages'))) pen.t = -1e9;
+    if (e.type === 'pointerdown' && !pen.down && !(e.target.closest && e.target.closest('#pages'))) pen.t = pen.td = -1e9;
     return;
   }
   pen.x = e.clientX; pen.y = e.clientY; pen.t = performance.now();
+  if (e.type !== 'pointermove' || e.buttons || pen.down) pen.td = pen.t;
   if (e.type === 'pointerdown') { pen.down = true; if (!penSeen) { penSeen = true; palmClass(); } }
   else if (e.type === 'pointerup' || e.type === 'pointercancel') pen.down = false;
 }
@@ -3222,13 +3233,16 @@ function palmZone() {
   const L = P.hand === 'left', up = P.wrist === 'above';
   return [L ? -560 : -90, up ? -640 : -150, L ? 90 : 560, up ? 150 : 640];
 }
+const PALM_SIZE = 110;
 const touchSize = (t) => Math.max(t.width || 0, t.height || 0, 2 * (t.radiusX || 0), 2 * (t.radiusY || 0));
 function palmKind(x, y, size) {      // 2: surely the hand; 1: where the hand lies (unless a second finger joins); 0: a finger
   const P = prefs.palm;
   if (P.mode === 'off' || !penSeen) return 0;
-  const ago = performance.now() - pen.t;
-  if (pen.down || ago < 350) return 2;               // writing, just lifted, or hovering: any other touch is the hand
-  if (size > 44) return 2;                           // wide: a palm, not a fingertip
+  const ago = performance.now() - pen.t, agoDown = performance.now() - pen.td;
+  // writing or just lifted: any other touch is the hand (a Pencil "down" with no news for 2 s lost its
+  // lift: a worn tip, or a lift the iPad didn't report). Hovering: only where the hand lies (below).
+  if ((pen.down && agoDown < 2000) || agoDown < 350) return 2;
+  if (size > PALM_SIZE) return 2;                    // wide: a palm (an iPad fingertip is 40–70 px across)
   if (ago < 1500) {
     const z = palmZone(), dx = x - pen.x, dy = y - pen.y;
     if (dx >= z[0] && dx <= z[2] && dy >= z[1] && dy <= z[3]) return 1;
@@ -3245,7 +3259,7 @@ $('pages').addEventListener('touchstart', (e) => {
 // a hand already resting (and scrolling) when the Pencil comes down: it stops moving the page
 $('pages').addEventListener('touchmove', (e) => {
   if (pinch.manualPan) { if (e.cancelable) e.preventDefault(); return; }
-  if (prefs.palm.mode === 'off' || !pen.down || pinch.on) return;
+  if (prefs.palm.mode === 'off' || !pen.down || pinch.on || performance.now() - pen.td > 2000) return;
   if ([...e.changedTouches].every((t) => t.touchType === 'stylus')) return;
   if (e.cancelable) e.preventDefault();
 }, { capture: true, passive: false });
@@ -3300,7 +3314,14 @@ function attachInput(pv) {
     lastInk = performance.now();
     if (prefs.tool === 'text' || prefs.readOnly || prefs.tool === 'hand' || pinch.on) return;
     if (e.pointerType === 'touch' && (!fingerMayDraw() || pinch.pts.size > 1 || palmPointers.has(e.pointerId))) return;
-    if (e.button > 0 || activePointer) return;
+    if (e.button > 0) return;
+    if (activePointer) {
+      // its lift never came (a worn Pencil tip, a lost event): that stroke ends here, this one starts
+      if (activePointer.id === e.pointerId || performance.now() - (activePointer.seen || 0) > 600 || e.pointerType === 'pen') {
+        const a = activePointer; activePointer = null;
+        try { end(a, false, null); } catch (err) { /* */ }
+      } else return;
+    }
     settleNow();
     if (prefs.tool === 'laser') {
       e.preventDefault();
@@ -3313,7 +3334,7 @@ function attachInput(pv) {
     if (panelOpen && !shaping && prefs.tool !== 'lasso') { panelOpen = false; $('options').hidden = true; }
     e.preventDefault();
     try { live.setPointerCapture(e.pointerId); } catch (err) { /* not capturable: the stroke still works */ }
-    activePointer = { id: e.pointerId, pv, tool: prefs.tool, pts: [] };
+    activePointer = { id: e.pointerId, pv, tool: prefs.tool, pts: [], seen: performance.now(), touch: e.pointerType === 'touch' };
     begin(activePointer, e);
   });
   live.addEventListener('pointermove', (e) => {
@@ -3324,7 +3345,7 @@ function attachInput(pv) {
       return;
     }
     if (!activePointer || activePointer.id !== e.pointerId) return;
-    lastInk = performance.now();
+    lastInk = activePointer.seen = performance.now();
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     for (const ce of (evs.length ? evs : [e])) move(activePointer, ce);
   });

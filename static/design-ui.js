@@ -1343,7 +1343,7 @@ function closePlayer() {
 function loadVideoLib() {
   if (window.VideoLib) return Promise.resolve(window.VideoLib);
   return new Promise((res, rej) => {
-    const s = el('script', { src: '/lib/video-lib.min.js?v=20261209a' });
+    const s = el('script', { src: '/lib/video-lib.min.js?v=20261209b' });
     s.onload = () => (window.VideoLib ? res(window.VideoLib) : rej(new Error('The video maker didn’t load')));
     s.onerror = () => rej(new Error('The video maker didn’t load (are you offline?)'));
     document.head.append(s);
